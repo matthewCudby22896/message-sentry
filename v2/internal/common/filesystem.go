@@ -1,3 +1,4 @@
+// Package common provides helpers shared across the project.
 package common
 
 import (

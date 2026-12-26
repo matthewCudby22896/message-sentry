@@ -1,3 +1,4 @@
+// Package client provides an Instagram client that saves its session between runs.
 package client
 
 import (
