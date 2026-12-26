@@ -2,6 +2,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -10,18 +11,20 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/matthewCudby22896/message-sentry/v2/internal/common"
+	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
 
 	"go.mau.fi/mautrix-meta/pkg/instameow"
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
-	"go.mau.fi/mautrix-meta/pkg/messagix/types"
+	metatypes "go.mau.fi/mautrix-meta/pkg/messagix/types"
 	"go.mau.fi/util/ptr"
 )
 
@@ -39,15 +42,50 @@ type PersistentClient struct {
 	client   *instameow.Client
 }
 
-func NewPersistentClient(username, password string, f instameow.EventHandler) *PersistentClient {
+func NewPersistentClient(username, password string, f func(ctx context.Context, msg types.Message) error) *PersistentClient {
+	handler := func(ctx context.Context, event slidetypes.ClientEvent) error {
+		msg, ok := clientEventToMessage(event)
+		if !ok {
+			return nil
+		}
+		return f(ctx, msg)
+	}
+
 	params := defaultClientParams()
-	params.EventHandler = f
+	params.EventHandler = handler
 	client := instameow.NewClient(params)
 	return &PersistentClient{
 		username,
 		password,
 		client,
 	}
+}
+
+// clientEventToMessage converts a new message event to a [types.Message]. It returns false for
+// all other events.
+func clientEventToMessage(event slidetypes.ClientEvent) (types.Message, bool) {
+	delta, ok := event.(*slidetypes.Delta)
+	if !ok {
+		return types.Message{}, false
+	}
+	e, ok := delta.Data.(*slidetypes.NewMessageEvent)
+	if !ok || e.Message == nil {
+		return types.Message{}, false
+	}
+
+	msg := e.Message
+	senderName := "unknown"
+	if msg.Sender != nil {
+		senderName = msg.Sender.Name
+	}
+	return types.Message{
+		ID:         msg.ID,
+		ThreadID:   cmp.Or(delta.ThreadIGID, msg.ThreadFBID), // some events only set the latter.
+		SenderID:   strconv.FormatInt(msg.SenderFBID, 10),
+		SenderName: senderName,
+		Content:    cmp.Or(msg.TextBody, "["+msg.ContentType+"]"),
+		SentAt:     msg.TimestampMS.Time,
+	}, true
 }
 
 func (c *PersistentClient) Authenticate(ctx context.Context) error {
@@ -64,7 +102,7 @@ func (c *PersistentClient) Authenticate(ctx context.Context) error {
 
 	_, _, err := c.client.LoadIndex(ctx)
 	if err != nil {
-		if errors.Is(err, httpclient.ErrTokenInvalidated) || errors.Is(err, types.ErrPleaseLogIn) {
+		if errors.Is(err, httpclient.ErrTokenInvalidated) || errors.Is(err, metatypes.ErrPleaseLogIn) {
 			if err := c.authenticate(ctx); err != nil {
 				return fmt.Errorf("authenticating: %w", err)
 			}
@@ -254,7 +292,7 @@ func defaultClientParams() instameow.ClientParams {
 	}
 
 	return instameow.ClientParams{
-		Cookies:       &cookies.Cookies{Platform: types.Instagram},
+		Cookies:       &cookies.Cookies{Platform: metatypes.Instagram},
 		Log:           log.Logger,
 		DisableTyping: true,
 		EventHandler:  defaultHandler,
