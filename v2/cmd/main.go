@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/matthewCudby22896/message-sentry/v2/internal/client"
+	"github.com/matthewCudby22896/message-sentry/v2/internal/db"
 )
 
 func main() {
@@ -21,11 +22,21 @@ func main() {
 
 	ctx := context.Background()
 
+	db, err := db.Open()
+	if err != nil {
+		log.Fatal().Msgf("opening database: %s", err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			log.Error().Msgf("closing database: %s", err)
+		}
+	}()
+
 	username, password := getUserCredentials()
 
 	client := client.NewPersistentClient(username, password)
 
-	err := client.Authenticate(ctx)
+	err = client.Authenticate(ctx)
 	if err != nil {
 		log.Fatal().Msg(err.Error())
 	}

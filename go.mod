@@ -5,10 +5,10 @@ go 1.27.5
 replace github.com/imroc/req/v3 => github.com/beeper/req/v3 v3.0.0-20261112020631-42bebc180e13
 
 require (
+	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/rs/zerolog v1.35.1
 	go.mau.fi/mautrix-meta v0.2612.1-0.20261223023547-fcd011b4fe66
 	go.mau.fi/util v0.12.0
-	maunium.net/go/mautrix v0.34.1-0.20261216153026-5e2db8cd61b1
 )
 
 require (
@@ -45,4 +45,5 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
+	maunium.net/go/mautrix v0.34.1-0.20261216153026-5e2db8cd61b1 // indirect
 )
