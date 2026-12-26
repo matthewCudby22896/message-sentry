@@ -39,8 +39,9 @@ type PersistentClient struct {
 	client   *instameow.Client
 }
 
-func NewPersistentClient(username, password string) *PersistentClient {
+func NewPersistentClient(username, password string, f instameow.EventHandler) *PersistentClient {
 	params := defaultClientParams()
+	params.EventHandler = f
 	client := instameow.NewClient(params)
 	return &PersistentClient{
 		username,
@@ -77,6 +78,12 @@ func (c *PersistentClient) Authenticate(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// Connect listens for events, passing each one to the event handler. It blocks until ctx is
+// cancelled or the connection can't be resumed. [PersistentClient.Authenticate] must be called first.
+func (c *PersistentClient) Connect(ctx context.Context) {
+	c.client.Connect(ctx)
 }
 
 // LoadMessagesSince loads the messages sent at or after since, from every chat in the main inbox.
