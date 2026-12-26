@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -17,9 +18,28 @@ import (
 var logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr}).With().Timestamp().Logger()
 
 func main() {
+	ctx := context.Background()
 	client := NewClient()
 
-	_ = client
+	username, password := os.Getenv("IG_USERNAME"), os.Getenv("IG_PASSWORD")
+	if username == "" {
+		logger.Fatal().Msg("IG_USERNAME is not set")
+	}
+	if password == "" {
+		logger.Fatal().Msg("IG_PASSWORD is not set")
+	}
+
+	challenge, err := client.CreateInstagramWebSession(ctx, username, password)
+	if errors.Is(err, instameow.ErrInstagramWebCookieConsentRequired) {
+		challenge, err = client.ContinueInstagramWebSessionAfterCookieConsent(ctx, username, password)
+	}
+	if err != nil {
+		logger.Fatal().Msgf("creating instagram web session: %s", err)
+	}
+
+	if challenge != nil {
+		logger.Info().Msg("challenge issued")
+	}
 }
 
 // NewClient builds a logged-out Instagram client.
