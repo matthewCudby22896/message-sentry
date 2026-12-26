@@ -14,56 +14,26 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
+	"github.com/matthewCudby22896/message-sentry/v2/internal/common"
+
 	"go.mau.fi/mautrix-meta/pkg/instameow"
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 )
 
-var logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr}).With().Timestamp().Logger()
-
-var programDir = ""
-
 func main() {
+	log.Logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr}).
+		Level(zerolog.InfoLevel).
+		With().Timestamp().Logger()
+
 	ctx := context.Background()
-	programDir = requireGetProgramDirectory()
 
 	username, password := getUserCredentials()
 
-	client, err := NewPersistentClient(username, password)
-	jar := client.GetCookies()
+	client := NewPersistentClient(username, password)
 
-	path := sessionPath(username)
-
-	// Attempts to load the session into jar.
-	if err := loadSession(path, client.GetCookies()); err != nil {
-		logger.Fatal().Msgf("loading session: %s", err)
-	}
-	if jar.IsLoggedIn() {
-		logger.Info().Msg("using saved session")
-		return
-	}
-
-	challenge, err := client.CreateInstagramWebSession(ctx, username, password)
-	if errors.Is(err, instameow.ErrInstagramWebCookieConsentRequired) {
-		challenge, err = client.ContinueInstagramWebSessionAfterCookieConsent(ctx, username, password)
-	}
-
-	if err != nil {
-		logger.Fatal().Msgf("creating instagram web session: %s", err)
-	}
-
-	if challenge != nil {
-		logger.Fatal().Msgf("challenge issued: %s", challenge.ChallengeURL)
-	}
-	if !jar.IsLoggedIn() {
-		logger.Fatal().Msg("login finished without a session cookie")
-	}
-
-	if err := saveSession(path, jar); err != nil {
-		logger.Fatal().Msgf("saving session: %s", err)
-	}
-	logger.Info().Msg("logged in and saved session")
+	client.Authenticate(ctx)
 }
 
 type PersistentClient struct {
@@ -82,17 +52,38 @@ func NewPersistentClient(username, password string) *PersistentClient {
 	}
 }
 
-func (c *PersistentClient) Authenticate() {
+func (c *PersistentClient) Authenticate(ctx context.Context) error {
 	if err := c.loadSession(); err != nil {
-		logger.Error().Msgf("loading session: %s", err)
+		return fmt.Errorf("loading session: %w", err)
 	}
 
 	if !c.client.GetCookies().IsLoggedIn() {
-		c.login()
+		if err := c.login(ctx); err != nil {
+			return fmt.Errorf("logging in: %w", err)
+		}
 	}
+
+	return nil
 }
 
-func (c *PersistentClient) login() {
+func (c *PersistentClient) login(ctx context.Context) error {
+	challenge, err := c.client.CreateInstagramWebSession(ctx, c.username, c.password)
+	if err != nil {
+		if errors.Is(err, instameow.ErrInstagramWebCookieConsentRequired) {
+			challenge, err = c.client.ContinueInstagramWebSessionAfterCookieConsent(ctx, c.username, c.password)
+			if err != nil {
+				return fmt.Errorf("continuing instagram web session after cookie consent: %w", err)
+			}
+		} else {
+			return fmt.Errorf("creating instagram web session: %w", err)
+		}
+	}
+
+	if challenge != nil {
+		return fmt.Errorf("issued challenge: method=%q, url=%q", challenge.Method, challenge.ChallengeURL)
+	}
+
+	return nil
 }
 
 // getSessionPath returns the path (unique to the user) to which a session should be written to
@@ -100,7 +91,7 @@ func (c *PersistentClient) login() {
 func (c *PersistentClient) getSessionPath() string {
 	hash := sha256.Sum256([]byte(strings.ToLower(c.username)))
 
-	return filepath.Join(programDir, fmt.Sprintf("%x.json", hash))
+	return filepath.Join(common.ProgramDirectory(), fmt.Sprintf("%x.json", hash))
 }
 
 // loadSession loads a saved session into [PersistentClient.client.Cookies].
@@ -134,36 +125,13 @@ func (c *PersistentClient) saveCurrentSession() error {
 func getUserCredentials() (string, string) {
 	username := os.Getenv("IG_USERNAME")
 	if username == "" {
-		logger.Fatal().Msg("IG_USERNAME is not set")
+		log.Fatal().Msg("IG_USERNAME is not set")
 	}
 	password := os.Getenv("IG_PASSWORD")
 	if password == "" {
-		logger.Fatal().Msg("IG_PASSWORD is not set")
+		log.Fatal().Msg("IG_PASSWORD is not set")
 	}
 	return username, password
-}
-
-func getProgramDirectory() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("finding home directory: %w", err)
-	}
-
-	dir := filepath.Join(home, ".local", "share", "message-sentry")
-
-	ownerOnlyAcess := 0o700
-	if err := os.MkdirAll(dir, os.FileMode(ownerOnlyAcess)); err != nil {
-		return "", fmt.Errorf("creating program directory: %w", err)
-	}
-	return dir, nil
-}
-
-func requireGetProgramDirectory() string {
-	dir, err := getProgramDirectory()
-	if err != nil {
-		log.Fatal().Msgf("getting program directory: %s", err)
-	}
-	return dir
 }
 
 func defaultClientParams() instameow.ClientParams {
@@ -175,7 +143,7 @@ func defaultClientParams() instameow.ClientParams {
 
 	return instameow.ClientParams{
 		Cookies:       &cookies.Cookies{Platform: types.Instagram},
-		Log:           logger,
+		Log:           log.Logger,
 		DisableTyping: true,
 		EventHandler:  defaultHandler,
 	}
