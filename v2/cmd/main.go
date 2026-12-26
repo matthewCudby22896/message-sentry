@@ -63,22 +63,33 @@ func (c *PersistentClient) Authenticate(ctx context.Context) error {
 
 	// This only means it has a session cookie, the session could be expired.
 	if !c.client.GetCookies().IsLoggedIn() {
-		if err := c.login(ctx); err != nil {
-			return fmt.Errorf("logging in: %w", err)
+		if err := c.authenticate(ctx); err != nil {
+			return fmt.Errorf("authenticating: %w", err)
 		}
 	}
 
 	_, _, err := c.client.LoadIndex(ctx)
 	if err != nil {
-		if errors.Is(err, httpclient.ErrTokenInvalidated) || errors.Is(types.ErrPleaseLogIn) {
-			c.login(ctx)
+		if errors.Is(err, httpclient.ErrTokenInvalidated) || errors.Is(err, types.ErrPleaseLogIn) {
+			if err := c.authenticate(ctx); err != nil {
+				return fmt.Errorf("authenticating: %w", err)
+			}
+			_, _, err := c.client.LoadIndex(ctx)
+			if err != nil {
+				return fmt.Errorf("loading index (attempt 2): %w", err)
+			}
+		} else {
+			return fmt.Errorf("loading index: %w", err)
 		}
 	}
 
 	return nil
 }
 
-func (c *PersistentClient) login(ctx context.Context) error {
+func (c *PersistentClient) LoadAllMessages() {
+}
+
+func (c *PersistentClient) authenticate(ctx context.Context) error {
 	challenge, err := c.client.CreateInstagramWebSession(ctx, c.username, c.password)
 	if err != nil {
 		if errors.Is(err, instameow.ErrInstagramWebCookieConsentRequired) {
