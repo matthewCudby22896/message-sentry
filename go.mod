@@ -7,6 +7,7 @@ replace github.com/imroc/req/v3 => github.com/beeper/req/v3 v3.0.0-2026111202063
 require (
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/rs/zerolog v1.35.1
+	github.com/stretchr/testify v1.12.1
 	go.mau.fi/mautrix-meta v0.2612.1-0.20261223023547-fcd011b4fe66
 	go.mau.fi/util v0.12.0
 )
@@ -37,6 +38,7 @@ require (
 	github.com/tidwall/sjson v1.2.12 // indirect
 	github.com/yuin/goldmark v1.8.8 // indirect
 	go.mau.fi/zeroconfig v0.2.0 // indirect
+	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/exp v0.0.0-20261214193729-c46b427933ef // indirect
 	golang.org/x/net v0.65.0 // indirect

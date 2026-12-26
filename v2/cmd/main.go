@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	"github.com/matthewCudby22896/message-sentry/v2/internal/client"
+	"github.com/matthewCudby22896/message-sentry/v2/internal/common"
 	"github.com/matthewCudby22896/message-sentry/v2/internal/db"
 	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
 )
@@ -20,7 +22,7 @@ func main() {
 
 	ctx := context.Background()
 
-	db, err := db.Open()
+	db, err := db.Open(filepath.Join(common.ProgramDirectory(), "message-sentry.db"))
 	if err != nil {
 		log.Fatal().Msgf("opening database: %s", err)
 	}
