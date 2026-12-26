@@ -19,12 +19,13 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/instameow"
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
+	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 )
 
 func main() {
 	log.Logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr}).
-		Level(zerolog.InfoLevel).
+		Level(zerolog.DebugLevel).
 		With().Timestamp().Logger()
 
 	ctx := context.Background()
@@ -33,7 +34,10 @@ func main() {
 
 	client := NewPersistentClient(username, password)
 
-	client.Authenticate(ctx)
+	err := client.Authenticate(ctx)
+	if err != nil {
+		log.Fatal().Msg(err.Error())
+	}
 }
 
 type PersistentClient struct {
@@ -57,9 +61,17 @@ func (c *PersistentClient) Authenticate(ctx context.Context) error {
 		return fmt.Errorf("loading session: %w", err)
 	}
 
+	// This only means it has a session cookie, the session could be expired.
 	if !c.client.GetCookies().IsLoggedIn() {
 		if err := c.login(ctx); err != nil {
 			return fmt.Errorf("logging in: %w", err)
+		}
+	}
+
+	_, _, err := c.client.LoadIndex(ctx)
+	if err != nil {
+		if errors.Is(err, httpclient.ErrTokenInvalidated) || errors.Is(types.ErrPleaseLogIn) {
+			c.login(ctx)
 		}
 	}
 
@@ -83,6 +95,10 @@ func (c *PersistentClient) login(ctx context.Context) error {
 		return fmt.Errorf("issued challenge: method=%q, url=%q", challenge.Method, challenge.ChallengeURL)
 	}
 
+	if err := c.saveCurrentSession(); err != nil {
+		return fmt.Errorf("saving session to file: %w", err)
+	}
+
 	return nil
 }
 
@@ -104,6 +120,9 @@ func (c *PersistentClient) loadSession() error {
 	if err := json.Unmarshal(data, c.client.GetCookies()); err != nil {
 		return fmt.Errorf("unmarshalling session: %w", err)
 	}
+
+	log.Debug().Msgf("loaded session @ %q", path)
+
 	return nil
 }
 
