@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -32,8 +33,6 @@ func main() {
 		}
 	}()
 
-	username, password := getUserCredentials()
-
 	client := client.NewPersistentClient(username, password, printMessage)
 
 	err = client.Authenticate(ctx)
@@ -42,6 +41,17 @@ func main() {
 	}
 
 	client.Connect(ctx)
+
+	oneDayAgo := time.Now().AddDate(0, 0, -1)
+	messages, err := client.LoadMessagesSince(ctx, oneDayAgo)
+	if err != nil {
+		log.Fatal().Msgf("loading messages: %s", err)
+	}
+	for _, msg := range messages {
+		if err := printMessage(ctx, msg); err != nil {
+			log.Fatal().Msgf("printing message: %s", err)
+		}
+	}
 }
 
 // printMessage is a message handler that prints each message to stdout.
