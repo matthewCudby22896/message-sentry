@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -9,7 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -21,7 +24,16 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
 	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
+	"go.mau.fi/util/ptr"
 )
+
+const pageDelay = 2 * time.Second
+
+// Chat represents either a Direct Message or a Group Chat.
+type Chat struct {
+	Info     *slidetypes.ThreadInfo
+	Messages []*slidetypes.Message
+}
 
 func main() {
 	log.Logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr}).
@@ -37,6 +49,30 @@ func main() {
 	err := client.Authenticate(ctx)
 	if err != nil {
 		log.Fatal().Msg(err.Error())
+	}
+
+	oneMonthAgo := time.Now().AddDate(0, -1, 0)
+	chats, err := client.LoadMessagesSince(ctx, oneMonthAgo)
+	if err != nil {
+		log.Fatal().Msgf("loading messages: %s", err)
+	}
+
+	for _, chat := range chats {
+		printChat(chat)
+	}
+}
+
+// printChat prints a chat's messages to stdout, oldest first.
+func printChat(chat Chat) {
+	fmt.Printf("\n=== %s ===\n", chat.Info.ThreadTitle)
+	for _, msg := range slices.Backward(chat.Messages) {
+		sender := "unknown"
+		if msg.Sender != nil {
+			sender = msg.Sender.Name
+		}
+		// Photos and so on have no text, so show the type instead.
+		text := cmp.Or(msg.TextBody, "["+msg.ContentType+"]")
+		fmt.Printf("%s  %s: %s\n", msg.TimestampMS.Local().Format("02 Jan 15:04"), sender, text)
 	}
 }
 
@@ -86,7 +122,97 @@ func (c *PersistentClient) Authenticate(ctx context.Context) error {
 	return nil
 }
 
-func (c *PersistentClient) LoadAllMessages() {
+// LoadMessagesSince loads the messages sent at or after since, from every chat in the main inbox.
+func (c *PersistentClient) LoadMessagesSince(ctx context.Context, since time.Time) ([]Chat, error) {
+	threads, err := c.listChatsSince(ctx, since)
+	if err != nil {
+		return nil, fmt.Errorf("listing chats: %w", err)
+	}
+
+	var chats []Chat
+	for _, thread := range threads {
+		messages, err := c.loadChatMessagesSince(ctx, thread.ID, since)
+		if err != nil {
+			return nil, fmt.Errorf("loading messages for chat %s: %w", thread.ID, err)
+		}
+		chats = append(chats, Chat{thread, messages})
+	}
+	return chats, nil
+}
+
+// listChatsSince lists the chats that have been active since the given time. The preview messages
+// included with each chat are incomplete, so use [PersistentClient.loadChatMessagesSince] instead.
+func (c *PersistentClient) listChatsSince(ctx context.Context, since time.Time) ([]*slidetypes.ThreadInfo, error) {
+	resp, err := c.client.GetMailbox(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("getting mailbox: %w", err)
+	}
+
+	var threads []*slidetypes.ThreadInfo
+	page := resp.Mailbox.ThreadsByFolder
+	for {
+		// Chats are ordered by most recently active.
+		for _, edge := range page.Edges {
+			thread := edge.Node.AsIGDirectThread
+			if thread == nil {
+				continue
+			}
+			if thread.LastActivityTimestampMS.Before(since) {
+				if ptr.Val(thread.IsPin) {
+					continue // pinned chats may be out of order.
+				}
+				return threads, nil
+			}
+			threads = append(threads, thread)
+		}
+		if !page.PageInfo.HasNextPage {
+			return threads, nil
+		}
+
+		time.Sleep(pageDelay)
+		req := slidetypes.MakePaginateMailboxRequest(c.client.GetOwnFBID(), page.PageInfo.EndCursor, "INBOX", nil)
+		resp, err := c.client.PaginateMailbox(ctx, req)
+		if err != nil {
+			return nil, fmt.Errorf("paginating mailbox: %w", err)
+		}
+		page = resp.Mailbox.ThreadsByFolder
+	}
+}
+
+// loadChatMessagesSince loads a chat's messages sent at or after since, newest first.
+func (c *PersistentClient) loadChatMessagesSince(ctx context.Context, chatID string, since time.Time) ([]*slidetypes.Message, error) {
+	var messages []*slidetypes.Message
+	var cursor *string // nil starts from the newest message.
+	for {
+		time.Sleep(pageDelay)
+		resp, err := c.client.PaginateMessages(ctx, &slidetypes.PaginateMessagesRequest{
+			AfterCursor:             cursor,
+			ThreadID:                chatID,
+			FirstN:                  20,
+			InitialMessagePageCount: 20,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("paginating messages: %w", err)
+		}
+		thread := resp.ThreadInfo.AsIGDirectThread
+		if thread == nil || thread.Messages == nil {
+			return nil, errors.New("no messages in response")
+		}
+
+		for _, edge := range thread.Messages.Edges {
+			if edge.Node.TimestampMS.Before(since) {
+				return messages, nil
+			}
+			messages = append(messages, edge.Node)
+		}
+		if n := len(messages); n > 0 {
+			log.Debug().Msgf("chat %s: %d messages, back to %s", chatID, n, messages[n-1].TimestampMS.Local().Format("02 Jan 15:04"))
+		}
+		if !thread.Messages.PageInfo.HasNextPage {
+			return messages, nil
+		}
+		cursor = &thread.Messages.PageInfo.EndCursor
+	}
 }
 
 func (c *PersistentClient) authenticate(ctx context.Context) error {
