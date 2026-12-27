@@ -14,8 +14,9 @@ import (
 )
 
 type Service struct {
-	client InstagramClient
-	db     Database
+	client   InstagramClient
+	db       Database
+	notifier Notifier
 }
 
 type InstagramClient interface {
@@ -36,8 +37,12 @@ type Database interface {
 	DeleteAlert(ctx context.Context, threadID string) error
 }
 
-func NewService(client InstagramClient, db Database) *Service {
-	return &Service{client: client, db: db}
+type Notifier interface {
+	Notify(ctx context.Context, text string) error
+}
+
+func NewService(client InstagramClient, db Database, notifier Notifier) *Service {
+	return &Service{client: client, db: db, notifier: notifier}
 }
 
 func (s *Service) Start(ctx context.Context) error {
