@@ -41,7 +41,6 @@ type Message struct {
 	SenderName string
 	Content    string // text, or a placeholder such as "[photo]"
 	SentAt     time.Time
-	ReactedTo  bool // whether the user has reacted to it
 }
 
 // Reaction is a reaction to a message.

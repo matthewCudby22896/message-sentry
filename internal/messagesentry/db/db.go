@@ -55,10 +55,10 @@ func (db *DB) InsertThread(ctx context.Context, thread types.Thread) error {
 // InsertMessage saves a message, doing nothing if it's already saved. Its thread must be saved first.
 func (db *DB) InsertMessage(ctx context.Context, msg types.Message) error {
 	_, err := db.conn.ExecContext(ctx, `
-		INSERT INTO messages (app, id, thread_id, sender_id, sender_name, content, sent_at, reacted_to)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO messages (app, id, thread_id, sender_id, sender_name, content, sent_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (app, id) DO NOTHING`,
-		msg.App, msg.ID, msg.ThreadID, msg.SenderID, msg.SenderName, msg.Content, msg.SentAt.Unix(), msg.ReactedTo)
+		msg.App, msg.ID, msg.ThreadID, msg.SenderID, msg.SenderName, msg.Content, msg.SentAt.Unix())
 	if err != nil {
 		return fmt.Errorf("inserting message %s: %w", msg.ID, err)
 	}
@@ -159,7 +159,7 @@ func (db *DB) GetLastUserResponseTime(ctx context.Context, thread types.Thread) 
 // anyone other than sender x. It returns false if there isn't one.
 func (db *DB) GetFirstMessageNotFromXAfterY(ctx context.Context, thread types.Thread, x string, y time.Time) (types.Message, bool, error) {
 	msg, found, err := db.getMessage(ctx, `
-		SELECT app, id, thread_id, sender_id, sender_name, content, sent_at, reacted_to
+		SELECT app, id, thread_id, sender_id, sender_name, content, sent_at
 		FROM messages
 		WHERE app = ? AND thread_id = ? AND sender_id != ? AND sent_at > ?
 		ORDER BY sent_at ASC
@@ -246,7 +246,7 @@ func (db *DB) getMessage(ctx context.Context, query string, args ...any) (types.
 	var msg types.Message
 	var sentAt int64
 	err := db.conn.QueryRowContext(ctx, query, args...).
-		Scan(&msg.App, &msg.ID, &msg.ThreadID, &msg.SenderID, &msg.SenderName, &msg.Content, &sentAt, &msg.ReactedTo)
+		Scan(&msg.App, &msg.ID, &msg.ThreadID, &msg.SenderID, &msg.SenderName, &msg.Content, &sentAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return types.Message{}, false, nil
 	}

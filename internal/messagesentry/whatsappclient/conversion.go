@@ -4,144 +4,28 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 
-	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
-	"go.mau.fi/whatsmeow/proto/waHistorySync"
-	"go.mau.fi/whatsmeow/proto/waWeb"
 	watypes "go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 )
-
-// handleMessage converts a new message and passes it on, ignoring it if content is empty or it isn't
-// from a one-to-one chat.
-func (c *Client) handleMessage(ctx context.Context, info watypes.MessageInfo, content string) error {
-	if content == "" || !isDirectChat(info.Chat) {
-		return nil
-	}
-	msg, err := c.toMessage(ctx, info, content, "")
-	if err != nil {
-		return err
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.handleMsg == nil {
-		c.missed = append(c.missed, msg)
-		return nil
-	}
-	return c.handleMsg(ctx, msg)
-}
-
-// handleReactionMessage converts a new reaction and passes it on, ignoring it if it's a removal or it
-// isn't from a one-to-one chat.
-func (c *Client) handleReactionMessage(ctx context.Context, info watypes.MessageInfo, msg *waE2E.ReactionMessage) error {
-	if msg.GetText() == "" || !isDirectChat(info.Chat) {
-		return nil
-	}
-	reaction := toReaction(info, msg)
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.handleReaction == nil {
-		c.missedReactions = append(c.missedReactions, reaction)
-		return nil
-	}
-	return c.handleReaction(ctx, reaction)
-}
-
-// handleOldChats converts the messages in a batch of old chats and passes them on.
-func (c *Client) handleOldChats(ctx context.Context, batch *waHistorySync.HistorySync) error {
-	// The library saves these too, but in the background, and toMessage needs them now.
-	for _, mapping := range batch.GetPhoneNumberToLidMappings() {
-		c.saveIDPair(ctx, mapping.GetPnJID(), mapping.GetLidJID())
-	}
-
-	var messages []types.Message
-	for _, chat := range batch.GetConversations() {
-		chatID, err := watypes.ParseJID(chat.GetID())
-		if err != nil {
-			return fmt.Errorf("parsing chat ID: %w", err)
-		}
-		if !isDirectChat(chatID) {
-			continue
-		}
-		c.saveIDPair(ctx, chat.GetPnJID(), chat.GetID())
-		c.saveIDPair(ctx, chat.GetID(), chat.GetLidJID())
-
-		for _, item := range chat.GetMessages() {
-			event, err := c.wa.ParseWebMessage(chatID, item.GetMessage())
-			if err != nil {
-				log.Warn().Msgf("skipping old WhatsApp message: %s", err)
-				continue
-			}
-			content := toContent(event.Message)
-			if content == "" || event.IsEdit {
-				continue
-			}
-			msg, err := c.toMessage(ctx, event.Info, content, cmp.Or(chat.GetDisplayName(), chat.GetName()))
-			if err != nil {
-				return err
-			}
-			msg.ReactedTo = slices.ContainsFunc(item.GetMessage().GetReactions(), func(reaction *waWeb.Reaction) bool {
-				return reaction.GetKey().GetFromMe() && reaction.GetText() != ""
-			})
-			messages = append(messages, msg)
-		}
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.lastOldChats = time.Now()
-	for _, msg := range messages {
-		if msg.SentAt.Before(c.oldSince) {
-			continue
-		}
-		if c.handleMsg == nil {
-			c.old = append(c.old, msg)
-			continue
-		}
-		if err := c.handleMsg(ctx, msg); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// saveIDPair saves that a phone number and hidden ID are the same person, doing nothing if they
-// aren't one of each.
-func (c *Client) saveIDPair(ctx context.Context, phoneNumber, hiddenID string) {
-	pn, pnErr := watypes.ParseJID(phoneNumber)
-	lid, lidErr := watypes.ParseJID(hiddenID)
-	if pnErr == nil && lidErr == nil {
-		c.wa.StoreLIDPNMapping(ctx, pn, lid)
-	}
-}
 
 // toMessage converts a message from a one-to-one chat. chatName is used if the sender's name is unknown.
 func (c *Client) toMessage(ctx context.Context, info watypes.MessageInfo, content, chatName string) (types.Message, error) {
-	// The same person can appear under a phone number or a hidden ID, so use the number if it's known.
-	chatID := info.Chat.ToNonAD()
-	if chatID.Server == watypes.HiddenUserServer {
-		number, err := c.wa.Store.LIDs.GetPNForLID(ctx, chatID)
-		if err != nil {
-			return types.Message{}, fmt.Errorf("getting phone number: %w", err)
-		}
-		if !number.IsEmpty() {
-			chatID = number.ToNonAD()
-		}
+	threadID, err := c.toThreadID(ctx, info.Chat)
+	if err != nil {
+		return types.Message{}, err
 	}
 
 	msg := types.Message{
 		App:      types.WhatsApp,
 		ID:       info.ID,
-		ThreadID: chatID.String(),
+		ThreadID: threadID.String(),
 		Content:  content,
 		SentAt:   info.Timestamp,
 	}
@@ -149,21 +33,55 @@ func (c *Client) toMessage(ctx context.Context, info watypes.MessageInfo, conten
 		msg.SenderID, msg.SenderName = types.OwnID, cmp.Or(info.PushName, "me")
 		return msg, nil
 	}
-	contact, err := c.wa.Store.Contacts.GetContact(ctx, chatID)
+	contact, err := c.wa.Store.Contacts.GetContact(ctx, threadID)
 	if err != nil {
 		return types.Message{}, fmt.Errorf("getting contact: %w", err)
 	}
 	msg.SenderID = msg.ThreadID
-	msg.SenderName = cmp.Or(contact.FullName, info.PushName, contact.PushName, contact.BusinessName, chatName, chatID.User)
+	msg.SenderName = cmp.Or(contact.FullName, info.PushName, contact.PushName, contact.BusinessName, chatName, threadID.User)
 	return msg, nil
 }
 
-func toReaction(info watypes.MessageInfo, msg *waE2E.ReactionMessage) types.Reaction {
-	senderID := info.Sender.ToNonAD().String()
-	if info.IsFromMe {
-		senderID = types.OwnID
+// toReaction converts a reaction in a one-to-one chat, where anyone but the user is the other person.
+func (c *Client) toReaction(ctx context.Context, chat watypes.JID, messageID string, fromMe bool) (types.Reaction, error) {
+	reaction := types.Reaction{App: types.WhatsApp, MessageID: messageID, SenderID: types.OwnID}
+	if fromMe {
+		return reaction, nil
 	}
-	return types.Reaction{App: types.WhatsApp, MessageID: msg.GetKey().GetID(), SenderID: senderID}
+	threadID, err := c.toThreadID(ctx, chat)
+	if err != nil {
+		return types.Reaction{}, err
+	}
+	reaction.SenderID = threadID.String()
+	return reaction, nil
+}
+
+// toMessageID returns the ID to save a message under. The HD copy of a photo or video, and the video in a
+// motion photo, are sent as extra messages, so they get the original's ID to count as the same message.
+func toMessageID(event *events.Message) string {
+	association := event.Message.GetMessageContextInfo().GetMessageAssociation()
+	kind := association.GetAssociationType()
+	if kind == waE2E.MessageAssociation_MOTION_PHOTO || strings.HasSuffix(kind.String(), "_DUAL_UPLOAD") {
+		return cmp.Or(association.GetParentMessageKey().GetID(), event.Info.ID)
+	}
+	return event.Info.ID
+}
+
+// toThreadID returns the ID to save a one-to-one chat under. The same person can appear under a phone
+// number or a hidden ID, so it uses the number if it's known.
+func (c *Client) toThreadID(ctx context.Context, chat watypes.JID) (watypes.JID, error) {
+	chat = chat.ToNonAD()
+	if chat.Server != watypes.HiddenUserServer {
+		return chat, nil
+	}
+	number, err := c.wa.Store.LIDs.GetPNForLID(ctx, chat)
+	if err != nil {
+		return watypes.JID{}, fmt.Errorf("getting phone number: %w", err)
+	}
+	if number.IsEmpty() {
+		return chat, nil
+	}
+	return number.ToNonAD(), nil
 }
 
 // isDirectChat reports whether a chat is with one other person, who can be replied to.

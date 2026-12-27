@@ -2,38 +2,31 @@ package instagramclient
 
 import (
 	"cmp"
-	"slices"
 	"strconv"
 
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
+	"go.mau.fi/util/ptr"
 )
 
 func toMessage(msg *slidetypes.Message, threadID string, ownID int64) types.Message {
-	senderName := "unknown"
-	if msg.Sender != nil {
-		senderName = msg.Sender.Name
-	}
 	return types.Message{
 		App:        types.Instagram,
 		ID:         msg.ID,
 		ThreadID:   threadID,
 		SenderID:   toSenderID(msg.SenderFBID, ownID),
-		SenderName: senderName,
+		SenderName: cmp.Or(ptr.Val(msg.Sender).Name, "unknown"),
 		Content:    cmp.Or(msg.TextBody, "["+msg.ContentType+"]"),
 		SentAt:     msg.TimestampMS.Time,
-		ReactedTo: slices.ContainsFunc(msg.Reactions, func(reaction *slidetypes.Reaction) bool {
-			return reaction.SenderFBID == ownID
-		}),
 	}
 }
 
-func toReaction(event *slidetypes.CreateReactionEvent, ownID int64) types.Reaction {
+func toReaction(messageID string, reaction *slidetypes.Reaction, ownID int64) types.Reaction {
 	return types.Reaction{
 		App:       types.Instagram,
-		MessageID: event.MessageID,
-		SenderID:  toSenderID(event.Reaction.SenderFBID, ownID),
+		MessageID: messageID,
+		SenderID:  toSenderID(reaction.SenderFBID, ownID),
 	}
 }
 
