@@ -39,7 +39,6 @@ func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
 	}
 
 	for _, thread := range threads {
-		// Get the last message sent by the user.
 		lastReply, found, err := s.db.GetLastMessageFrom(ctx, thread.ID, ownID)
 		if err != nil {
 			return err
@@ -50,13 +49,11 @@ func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
 			sentAt = lastReply.SentAt
 		}
 
-		// Get the oldest not sent by the user.
 		firstMessageAfterFinalReply, found, err := s.db.GetFirstMessageNotFromXAfterY(ctx, thread.ID, ownID, sentAt)
 		if err != nil {
 			return err
 		}
 		if !found {
-			// User replied the most recently.
 			continue
 
 			// TODO: Del the corresponding alert from the `alerts` table if there is one.
