@@ -18,7 +18,7 @@ const (
 	renotifyInterval = time.Hour       // how long between reminders for the same chat
 )
 
-func (s *Service) pollUnanswered(ctx context.Context, ownID string) error {
+func (s *Service) pollUnanswered(ctx context.Context) error {
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
@@ -26,7 +26,7 @@ func (s *Service) pollUnanswered(ctx context.Context, ownID string) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := s.updateAndDispatchAlerts(ctx, ownID); err != nil {
+			if err := s.updateAndDispatchAlerts(ctx); err != nil {
 				if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 					return nil
 				}
@@ -37,24 +37,24 @@ func (s *Service) pollUnanswered(ctx context.Context, ownID string) error {
 }
 
 // updateAndDispatchAlerts updates the alerts, then sends any reminders that are due.
-func (s *Service) updateAndDispatchAlerts(ctx context.Context, ownID string) error {
-	if err := s.flagUnanswered(ctx, ownID); err != nil {
+func (s *Service) updateAndDispatchAlerts(ctx context.Context) error {
+	if err := s.flagUnanswered(ctx); err != nil {
 		return fmt.Errorf("flagging unanswered messages: %w", err)
 	}
-	if err := s.dispatchAlerts(ctx, ownID); err != nil {
+	if err := s.dispatchAlerts(ctx); err != nil {
 		return fmt.Errorf("dispatching alerts: %w", err)
 	}
 	return nil
 }
 
-func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
+func (s *Service) flagUnanswered(ctx context.Context) error {
 	threads, err := s.db.ListThreads(ctx)
 	if err != nil {
 		return fmt.Errorf("listing threads: %w", err)
 	}
 
 	for _, thread := range threads {
-		lastReply, found, err := s.db.GetLastMessageFrom(ctx, thread.ID, ownID)
+		lastReply, found, err := s.db.GetLastMessageFrom(ctx, thread, types.OwnID)
 		if err != nil {
 			return err
 		}
@@ -62,12 +62,12 @@ func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
 		sentAt := time.Unix(0, 0)
 		if found {
 			sentAt = lastReply.SentAt
-			if err := s.db.DeleteAnsweredAlert(ctx, thread.ID, sentAt); err != nil {
+			if err := s.db.DeleteAnsweredAlert(ctx, thread, sentAt); err != nil {
 				return err
 			}
 		}
 
-		firstMessageAfterFinalReply, found, err := s.db.GetFirstMessageNotFromXAfterY(ctx, thread.ID, ownID, sentAt)
+		firstMessageAfterFinalReply, found, err := s.db.GetFirstMessageNotFromXAfterY(ctx, thread, types.OwnID, sentAt)
 		if err != nil {
 			return err
 		}
@@ -77,6 +77,7 @@ func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
 		}
 
 		if err := s.db.InsertAlert(ctx, types.Alert{
+			App:                          thread.App,
 			ThreadID:                     thread.ID,
 			OldestMissedMessageTimestamp: firstMessageAfterFinalReply.SentAt,
 		}); err != nil {
@@ -88,7 +89,7 @@ func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
 }
 
 // dispatchAlerts sends a reminder for each alert that hasn't had one recently.
-func (s *Service) dispatchAlerts(ctx context.Context, ownID string) error {
+func (s *Service) dispatchAlerts(ctx context.Context) error {
 	alerts, err := s.db.ListAlerts(ctx)
 	if err != nil {
 		return fmt.Errorf("listing alerts: %w", err)
@@ -100,21 +101,21 @@ func (s *Service) dispatchAlerts(ctx context.Context, ownID string) error {
 			continue
 		}
 
-		participants, err := s.db.ListThreadParticipants(ctx, alert.ThreadID)
+		thread := types.Thread{App: alert.App, ID: alert.ThreadID}
+		participants, err := s.db.ListThreadParticipants(ctx, thread)
 		if err != nil {
 			return err
 		}
 		var names []string
 		for _, participant := range participants {
-			if participant.ID != ownID {
+			if participant.ID != types.OwnID {
 				names = append(names, participant.Name)
 			}
 		}
 
 		alert.NotifiedCount++
 		log.Debug().Msgf("sending reminder %d for thread %s", alert.NotifiedCount, alert.ThreadID)
-		chatURL := fmt.Sprintf("https://www.instagram.com/direct/t/%s/", alert.ThreadID)
-		if err := s.notifier.Notify(ctx, alertText(alert, names), chatURL, "Open chat"); err != nil {
+		if err := s.notifier.Notify(ctx, alertText(alert, names), chatURL(thread), "Open chat"); err != nil {
 			// Not recorded as sent, so it's tried again on the next check.
 			log.Error().Msgf("sending reminder for thread %s: %s", alert.ThreadID, err)
 			continue
@@ -131,6 +132,18 @@ func (s *Service) dispatchAlerts(ctx context.Context, ownID string) error {
 // alertText returns the text of the reminder for an alert, where names are the people waiting for a reply.
 func alertText(alert types.Alert, names []string) string {
 	oldest := alert.OldestMissedMessageTimestamp
-	return fmt.Sprintf("No reply to %s\nOldest missed message: %s (%s ago)\nReminder %d",
-		strings.Join(names, ", "), oldest.Local().Format("02 Jan 15:04"), time.Since(oldest).Round(time.Minute), alert.NotifiedCount)
+	return fmt.Sprintf("No reply to %s on %s\nOldest missed message: %s (%s ago)\nReminder %d",
+		strings.Join(names, ", "), alert.App, oldest.Local().Format("02 Jan 15:04"), time.Since(oldest).Round(time.Minute), alert.NotifiedCount)
+}
+
+// chatURL returns a link that opens a chat in its app.
+func chatURL(thread types.Thread) string {
+	if thread.App == types.Instagram {
+		return fmt.Sprintf("https://www.instagram.com/direct/t/%s/", thread.ID)
+	}
+	number, found := strings.CutSuffix(thread.ID, "@s.whatsapp.net")
+	if !found {
+		return "whatsapp://" // their number is hidden, so this only opens the app.
+	}
+	return "https://wa.me/" + number
 }

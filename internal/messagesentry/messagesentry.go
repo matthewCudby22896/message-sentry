@@ -1,9 +1,8 @@
-// Package messagesentry saves Instagram messages and flags chats that are waiting for a reply.
+// Package messagesentry saves messages from chat apps and flags chats that are waiting for a reply.
 package messagesentry
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -13,15 +12,16 @@ import (
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 )
 
+const maxHistory = 14 * 24 * time.Hour // how far back to load messages on an app's first run
+
 type Service struct {
-	client   InstagramClient
+	clients  map[types.App]ChatClient
 	db       Database
 	notifier Notifier
 }
 
-type InstagramClient interface {
+type ChatClient interface {
 	Authenticate(ctx context.Context) error
-	GetOwnID() (string, error)
 	Connect(ctx context.Context, f func(context.Context, types.Message) error)
 	LoadMessagesSince(ctx context.Context, since time.Time) ([]types.Message, error)
 }
@@ -29,13 +29,13 @@ type InstagramClient interface {
 type Database interface {
 	InsertThread(ctx context.Context, thread types.Thread) error
 	InsertMessage(ctx context.Context, msg types.Message) error
-	ListMessages(ctx context.Context, n int) ([]types.Message, error)
+	ListMessages(ctx context.Context, app types.App, n int) ([]types.Message, error)
 	ListThreads(ctx context.Context) ([]types.Thread, error)
-	ListThreadParticipants(ctx context.Context, threadID string) ([]types.Participant, error)
-	GetLastMessageFrom(ctx context.Context, threadID, senderID string) (types.Message, bool, error)
-	GetFirstMessageNotFromXAfterY(ctx context.Context, threadID, x string, y time.Time) (types.Message, bool, error)
+	ListThreadParticipants(ctx context.Context, thread types.Thread) ([]types.Participant, error)
+	GetLastMessageFrom(ctx context.Context, thread types.Thread, senderID string) (types.Message, bool, error)
+	GetFirstMessageNotFromXAfterY(ctx context.Context, thread types.Thread, x string, y time.Time) (types.Message, bool, error)
 	InsertAlert(ctx context.Context, alert types.Alert) error
-	DeleteAnsweredAlert(ctx context.Context, threadID string, repliedAt time.Time) error
+	DeleteAnsweredAlert(ctx context.Context, thread types.Thread, repliedAt time.Time) error
 	ListAlerts(ctx context.Context) ([]types.Alert, error)
 	UpdateAlert(ctx context.Context, alert types.Alert) error
 }
@@ -44,55 +44,47 @@ type Notifier interface {
 	Notify(ctx context.Context, text, url, urlTitle string) error
 }
 
-func NewService(client InstagramClient, db Database, notifier Notifier) *Service {
-	return &Service{client: client, db: db, notifier: notifier}
+func NewService(clients map[types.App]ChatClient, db Database, notifier Notifier) *Service {
+	return &Service{clients: clients, db: db, notifier: notifier}
 }
 
 func (s *Service) Start(ctx context.Context) error {
-	err := s.client.Authenticate(ctx)
-	if err != nil {
-		log.Fatal().Msg(err.Error())
+	for app, client := range s.clients {
+		if err := client.Authenticate(ctx); err != nil {
+			return fmt.Errorf("authenticating with %s: %w", app, err)
+		}
+		if err := s.sync(ctx, app, client); err != nil {
+			return fmt.Errorf("syncing %s: %w", app, err)
+		}
 	}
 
-	if err := s.sync(ctx); err != nil {
-		return err
-	}
-
-	ownID, err := s.client.GetOwnID()
-	if err != nil {
-		return fmt.Errorf("getting own ID: %w", err)
-	}
-
-	// If either goroutine returns an error, ctx is cancelled, which stops the other.
+	// If any goroutine returns an error, ctx is cancelled, which stops the others.
 	g, ctx := errgroup.WithContext(ctx)
 
-	g.Go(func() error {
-		s.client.Connect(ctx, s.onMessage)
-		if ctx.Err() != nil {
-			return nil // we were asked to stop.
-		}
-		return errors.New("Connect() unexpectedly returned")
-	})
+	for app, client := range s.clients {
+		g.Go(func() error {
+			client.Connect(ctx, s.saveMessage)
+			if ctx.Err() != nil {
+				return nil // we were asked to stop.
+			}
+			return fmt.Errorf("%s: Connect() unexpectedly returned", app)
+		})
+	}
 
-	g.Go(func() error { return s.pollUnanswered(ctx, ownID) })
+	g.Go(func() error { return s.pollUnanswered(ctx) })
 
 	return g.Wait()
 }
 
-func (s *Service) onMessage(ctx context.Context, msg types.Message) error {
-	return s.saveMessage(ctx, msg)
-}
-
-// sync fetches and saves any messages missing from the database.
-func (s *Service) sync(ctx context.Context) error {
-	log.Debug().Msg("sync running")
-	since, err := s.getMostRecentMessageTS(ctx)
+// sync fetches and saves any of an app's messages that are missing from the database.
+func (s *Service) sync(ctx context.Context, app types.App, client ChatClient) error {
+	log.Debug().Msgf("%s sync running", app)
+	since, err := s.getSyncStart(ctx, app)
 	if err != nil {
-		return fmt.Errorf("getting most recent message time: %w", err)
+		return fmt.Errorf("getting sync start: %w", err)
 	}
 
-	// Go back an extra day, in case an earlier message failed to save.
-	messages, err := s.client.LoadMessagesSince(ctx, since.AddDate(0, 0, -1))
+	messages, err := client.LoadMessagesSince(ctx, since)
 	if err != nil {
 		return fmt.Errorf("loading messages: %w", err)
 	}
@@ -102,27 +94,27 @@ func (s *Service) sync(ctx context.Context) error {
 			return err
 		}
 	}
-	log.Debug().Msg("sync complete")
+	log.Debug().Msgf("%s sync complete", app)
 	return nil
 }
 
 // saveMessage saves a message and the thread it belongs to.
 func (s *Service) saveMessage(ctx context.Context, msg types.Message) error {
-	if err := s.db.InsertThread(ctx, types.Thread{ID: msg.ThreadID}); err != nil {
+	if err := s.db.InsertThread(ctx, types.Thread{App: msg.App, ID: msg.ThreadID}); err != nil {
 		return err
 	}
 	return s.db.InsertMessage(ctx, msg)
 }
 
-// getMostRecentMessageTS returns when the most recent saved message was sent, or one month ago if
-// there are no saved messages.
-func (s *Service) getMostRecentMessageTS(ctx context.Context) (time.Time, error) {
-	messages, err := s.db.ListMessages(ctx, 1)
+// getSyncStart returns when to load an app's messages from: a day before its most recent saved
+// message, in case an earlier one failed to save, or maxHistory ago if it has none.
+func (s *Service) getSyncStart(ctx context.Context, app types.App) (time.Time, error) {
+	messages, err := s.db.ListMessages(ctx, app, 1)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("listing messages: %w", err)
 	}
 	if len(messages) == 0 {
-		return time.Now().AddDate(0, -1, 0), nil
+		return time.Now().Add(-maxHistory), nil
 	}
-	return messages[0].SentAt, nil
+	return messages[0].SentAt.AddDate(0, 0, -1), nil
 }

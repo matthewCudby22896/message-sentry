@@ -13,6 +13,8 @@ import (
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/db"
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/instagramclient"
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/pushover"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/whatsappclient"
 )
 
 func main() {
@@ -23,7 +25,15 @@ func main() {
 	ctx := context.Background()
 
 	username, password := getUserCredentials()
-	client := instagramclient.NewPersistentClient(username, password)
+	whatsapp, err := whatsappclient.NewClient(ctx, filepath.Join(common.ProgramDirectory(), "whatsapp.db"))
+	if err != nil {
+		log.Fatal().Msgf("creating WhatsApp client: %s", err)
+	}
+	clients := map[types.App]messagesentry.ChatClient{
+		types.Instagram: instagramclient.NewPersistentClient(username, password),
+		types.WhatsApp:  whatsapp,
+	}
+
 	notifier := pushover.NewClient(getPushoverCredentials())
 
 	db, err := db.Open(filepath.Join(common.ProgramDirectory(), "message-sentry.db"))
@@ -36,7 +46,7 @@ func main() {
 		}
 	}()
 
-	if err := messagesentry.NewService(client, db, notifier).Start(ctx); err != nil {
+	if err := messagesentry.NewService(clients, db, notifier).Start(ctx); err != nil {
 		log.Fatal().Msgf("running service: %s", err)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +33,7 @@ type PersistentClient struct {
 	username  string
 	password  string
 	client    *instameow.Client
+	ownID     int64 // set by Authenticate
 	handleMsg func(context.Context, types.Message) error
 }
 
@@ -50,7 +50,7 @@ func NewPersistentClient(username, password string) *PersistentClient {
 }
 
 func (c *PersistentClient) handleEvent(ctx context.Context, event slidetypes.ClientEvent) error {
-	msg, isMsg := clientEventToMessage(event)
+	msg, isMsg := clientEventToMessage(event, c.ownID)
 	if !isMsg || c.handleMsg == nil {
 		return nil
 	}
@@ -84,6 +84,10 @@ func (c *PersistentClient) Authenticate(ctx context.Context) error {
 		}
 	}
 
+	c.ownID = c.client.GetOwnFBID()
+	if c.ownID == 0 {
+		return errors.New("own user ID is unknown")
+	}
 	return nil
 }
 
@@ -109,15 +113,6 @@ func (c *PersistentClient) authenticate(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-// GetOwnID returns the logged-in user's ID, as used in [types.Message.SenderID].
-func (c *PersistentClient) GetOwnID() (string, error) {
-	id := c.client.GetOwnFBID()
-	if id == 0 {
-		return "", errors.New("own user ID is unknown")
-	}
-	return strconv.FormatInt(id, 10), nil
 }
 
 // getSessionPath returns the path (unique to the user) to which a session should be written to
@@ -257,7 +252,7 @@ func (c *PersistentClient) loadChatMessagesSince(ctx context.Context, chatID str
 			if _, ok := edge.Node.Content.Content.(*slidetypes.MessageContentAdminText); ok {
 				continue
 			}
-			messages = append(messages, toMessage(edge.Node, chatID))
+			messages = append(messages, toMessage(edge.Node, chatID, c.ownID))
 		}
 		if n := len(messages); n > 0 {
 			log.Debug().Msgf("chat %s: %d messages, back to %s", chatID, n, messages[n-1].SentAt.Local().Format("02 Jan 15:04"))
