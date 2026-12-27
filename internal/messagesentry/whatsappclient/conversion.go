@@ -77,12 +77,12 @@ func (c *Client) handleOldChats(ctx context.Context, batch *waHistorySync.Histor
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lastOldChats = time.Now()
-	if c.handleMsg == nil {
-		c.old = append(c.old, messages...)
-		return nil
-	}
 	for _, msg := range messages {
 		if msg.SentAt.Before(c.oldSince) {
+			continue
+		}
+		if c.handleMsg == nil {
+			c.old = append(c.old, msg)
 			continue
 		}
 		if err := c.handleMsg(ctx, msg); err != nil {

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	_ "github.com/mattn/go-sqlite3" // registers the "sqlite3" driver.
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/skip2/go-qrcode"
@@ -37,7 +38,7 @@ type Client struct {
 	handleMsg    func(context.Context, types.Message) error
 	missed       []types.Message // received before handleMsg was set
 	old          []types.Message // from old chats, received before handleMsg was set
-	oldSince     time.Time       // ignore messages from old chats sent before this
+	oldSince     time.Time       // ignore messages from old chats sent before this, once set
 	lastOldChats time.Time       // when old chats last arrived
 }
 
