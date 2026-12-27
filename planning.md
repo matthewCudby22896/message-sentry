@@ -75,4 +75,6 @@ For each app:
 
 Messages are saved first, as a reaction can only be saved if its message is. Saving the same thing twice must be safe.
 
+WhatsApp stays connected from `Link` or `CatchUp` onwards, but only while the `ctx` it was given is alive. So pass both the program's main `ctx`, never one with a timeout.
+
 Once every app has caught up, call `Connect` on each. If one returns an error, the program stops with that error, and is restarted from step 1.
