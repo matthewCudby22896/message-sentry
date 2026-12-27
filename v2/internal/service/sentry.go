@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,16 +14,19 @@ const (
 	maxReplyTime = 1 * time.Minute
 )
 
-func (s *Service) pollUnanswered(ctx context.Context, ownID string) {
+func (s *Service) pollUnanswered(ctx context.Context, ownID string) error {
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-ticker.C:
 			if err := s.flagUnanswered(ctx, ownID); err != nil {
-				log.Error().Msgf("flagging unanswered messages: %s", err)
+				if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+					return nil
+				}
+				return fmt.Errorf("flagging unanswered messages: %w", err)
 			}
 		}
 	}

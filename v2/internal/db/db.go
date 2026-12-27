@@ -10,7 +10,6 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3" // registers the "sqlite3" driver.
-	"github.com/rs/zerolog/log"
 
 	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
 )
@@ -30,11 +29,7 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	if _, err := conn.Exec(schema); err != nil {
-		defer func() {
-			if err := conn.Close(); err != nil {
-				log.Error().Msgf("closing database: %s", err)
-			}
-		}()
+		conn.Close()
 		return nil, fmt.Errorf("running migration: %w", err)
 	}
 	return &DB{conn}, nil

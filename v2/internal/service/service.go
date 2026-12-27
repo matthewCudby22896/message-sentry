@@ -1,14 +1,14 @@
-// service ...
+// Package service saves Instagram messages and flags chats that are waiting for a reply.
 package service
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
 )
@@ -16,7 +16,6 @@ import (
 type Service struct {
 	client InstagramClient
 	db     Database
-	wg     sync.WaitGroup
 }
 
 type InstagramClient interface {
@@ -54,28 +53,20 @@ func (s *Service) Start(ctx context.Context) error {
 		return fmt.Errorf("getting own ID: %w", err)
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	// If either goroutine returns an error, ctx is cancelled, which stops the other.
+	g, ctx := errgroup.WithContext(ctx)
 
-	var connectErr error
-	s.wg.Go(func() {
-		defer cancel() // stops the poller too, so that Start returns.
+	g.Go(func() error {
 		s.client.Connect(ctx, s.onMessage)
-
-		if ctx.Err() == nil {
-			connectErr = errors.New("Connect() unexpectedly returned")
+		if ctx.Err() != nil {
+			return nil // we were asked to stop.
 		}
+		return errors.New("Connect() unexpectedly returned")
 	})
 
-	s.wg.Go(func() { s.pollUnanswered(ctx, ownID) })
+	g.Go(func() error { return s.pollUnanswered(ctx, ownID) })
 
-	s.wg.Wait()
-
-	if connectErr != nil {
-		return connectErr
-	}
-
-	return nil
+	return g.Wait()
 }
 
 func (s *Service) onMessage(ctx context.Context, msg types.Message) error {
