@@ -85,6 +85,7 @@ func (s *Service) onMessage(ctx context.Context, msg types.Message) error {
 
 // sync fetches and saves any messages missing from the database.
 func (s *Service) sync(ctx context.Context) error {
+	log.Debug().Msg("sync running")
 	since, err := s.getMostRecentMessageTS(ctx)
 	if err != nil {
 		return fmt.Errorf("getting most recent message time: %w", err)
@@ -101,6 +102,7 @@ func (s *Service) sync(ctx context.Context) error {
 			return err
 		}
 	}
+	log.Debug().Msg("sync complete")
 	return nil
 }
 
