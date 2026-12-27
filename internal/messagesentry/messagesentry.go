@@ -64,7 +64,7 @@ func (s *Service) Start(ctx context.Context) error {
 
 	for app, client := range s.clients {
 		g.Go(func() error {
-			client.Connect(ctx, s.saveMessage, s.saveReaction)
+			client.Connect(ctx, s.handleLiveMessage, s.saveReaction)
 			if ctx.Err() != nil {
 				return nil // we were asked to stop.
 			}
@@ -95,6 +95,12 @@ func (s *Service) sync(ctx context.Context, app types.App, client ChatClient) er
 	return nil
 }
 
+// handleLiveMessage logs and saves a message received while running.
+func (s *Service) handleLiveMessage(ctx context.Context, msg types.Message) error {
+	log.Debug().Msgf("received %s message %s from %s in thread %s", msg.App, msg.ID, msg.SenderID, msg.ThreadID)
+	return s.saveMessage(ctx, msg)
+}
+
 // saveMessage saves a message and the thread it belongs to.
 func (s *Service) saveMessage(ctx context.Context, msg types.Message) error {
 	if err := s.db.InsertThread(ctx, types.Thread{App: msg.App, ID: msg.ThreadID}); err != nil {
@@ -120,7 +126,6 @@ func (s *Service) saveReaction(ctx context.Context, reaction types.Reaction) err
 	}
 	err := s.db.MarkReactedTo(ctx, reaction.App, reaction.MessageID)
 	if errors.Is(err, types.ErrNotFound) {
-		// A message that isn't saved can't have an alert, so there's nothing to answer.
 		log.Debug().Msgf("ignoring %s reaction: %s", reaction.App, err)
 		return nil
 	}

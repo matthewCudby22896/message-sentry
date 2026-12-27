@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/proto/waWeb"
 	watypes "go.mau.fi/whatsmeow/types"
 )
 
@@ -35,6 +37,23 @@ func (c *Client) handleMessage(ctx context.Context, info watypes.MessageInfo, co
 		return nil
 	}
 	return c.handleMsg(ctx, msg)
+}
+
+// handleReactionMessage converts a new reaction and passes it on, ignoring it if it's a removal or it
+// isn't from a one-to-one chat.
+func (c *Client) handleReactionMessage(ctx context.Context, info watypes.MessageInfo, msg *waE2E.ReactionMessage) error {
+	if msg.GetText() == "" || !isDirectChat(info.Chat) {
+		return nil
+	}
+	reaction := toReaction(info, msg)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.handleReaction == nil {
+		c.missedReactions = append(c.missedReactions, reaction)
+		return nil
+	}
+	return c.handleReaction(ctx, reaction)
 }
 
 // handleOldChats converts the messages in a batch of old chats and passes them on.
@@ -70,6 +89,9 @@ func (c *Client) handleOldChats(ctx context.Context, batch *waHistorySync.Histor
 			if err != nil {
 				return err
 			}
+			msg.ReactedTo = slices.ContainsFunc(item.GetMessage().GetReactions(), func(reaction *waWeb.Reaction) bool {
+				return reaction.GetKey().GetFromMe() && reaction.GetText() != ""
+			})
 			messages = append(messages, msg)
 		}
 	}
@@ -134,6 +156,14 @@ func (c *Client) toMessage(ctx context.Context, info watypes.MessageInfo, conten
 	msg.SenderID = msg.ThreadID
 	msg.SenderName = cmp.Or(contact.FullName, info.PushName, contact.PushName, contact.BusinessName, chatName, chatID.User)
 	return msg, nil
+}
+
+func toReaction(info watypes.MessageInfo, msg *waE2E.ReactionMessage) types.Reaction {
+	senderID := info.Sender.ToNonAD().String()
+	if info.IsFromMe {
+		senderID = types.OwnID
+	}
+	return types.Reaction{App: types.WhatsApp, MessageID: msg.GetKey().GetID(), SenderID: senderID}
 }
 
 // isDirectChat reports whether a chat is with one other person, who can be replied to.

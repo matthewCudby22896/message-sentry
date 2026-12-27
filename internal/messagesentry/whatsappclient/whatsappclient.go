@@ -34,12 +34,14 @@ type Client struct {
 	caughtUp   chan struct{} // receives a value once missed messages have been sent
 	stopped    chan error    // receives an error if WhatsApp ends the session
 
-	mu           sync.Mutex // guards the fields below
-	handleMsg    func(context.Context, types.Message) error
-	missed       []types.Message // received before handleMsg was set
-	old          []types.Message // from old chats, received before handleMsg was set
-	oldSince     time.Time       // ignore messages from old chats sent before this, once set
-	lastOldChats time.Time       // when old chats last arrived
+	mu              sync.Mutex // guards the fields below
+	handleMsg       func(context.Context, types.Message) error
+	handleReaction  func(context.Context, types.Reaction) error
+	missed          []types.Message  // received before handleMsg was set
+	missedReactions []types.Reaction // received before handleReaction was set
+	old             []types.Message  // from old chats, received before handleMsg was set
+	oldSince        time.Time        // ignore messages from old chats sent before this, once set
+	lastOldChats    time.Time        // when old chats last arrived
 }
 
 // NewClient returns a client that saves its session in a database at sessionPath.
@@ -170,14 +172,13 @@ func (c *Client) waitForOldChats(ctx context.Context) error {
 	}
 }
 
-// Connect passes each new message to onMessage. It blocks until ctx is cancelled or WhatsApp ends the
-// session. Reactions aren't supported yet, so the last parameter is unused.
-// [Client.LoadMessagesSince] must be called first.
-func (c *Client) Connect(ctx context.Context, onMessage func(context.Context, types.Message) error, _ func(context.Context, types.Reaction) error) {
+// Connect passes each new message to onMessage, and each new reaction to onReaction. It blocks until
+// ctx is cancelled or WhatsApp ends the session. [Client.LoadMessagesSince] must be called first.
+func (c *Client) Connect(ctx context.Context, onMessage func(context.Context, types.Message) error, onReaction func(context.Context, types.Reaction) error) {
 	defer c.wa.Disconnect()
 
-	if err := c.startHandling(ctx, onMessage); err != nil {
-		log.Error().Msgf("handling WhatsApp messages: %s", err)
+	if err := c.startHandling(ctx, onMessage, onReaction); err != nil {
+		log.Error().Msgf("handling missed WhatsApp messages and reactions: %s", err)
 		return
 	}
 	select {
@@ -187,17 +188,24 @@ func (c *Client) Connect(ctx context.Context, onMessage func(context.Context, ty
 	}
 }
 
-// startHandling passes any messages received since [Client.LoadMessagesSince] to f, then sets it as
-// the handler for new ones.
-func (c *Client) startHandling(ctx context.Context, f func(context.Context, types.Message) error) error {
+// startHandling passes on any messages and reactions that haven't been handled yet, then sets the
+// handlers for new ones.
+func (c *Client) startHandling(ctx context.Context, onMessage func(context.Context, types.Message) error, onReaction func(context.Context, types.Reaction) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, msg := range append(c.missed, c.old...) {
-		if err := f(ctx, msg); err != nil {
+		if err := onMessage(ctx, msg); err != nil {
 			return err
 		}
 	}
-	c.missed, c.old, c.handleMsg = nil, nil, f
+	// These come last, as a message must be saved before it can be marked as reacted to.
+	for _, reaction := range c.missedReactions {
+		if err := onReaction(ctx, reaction); err != nil {
+			return err
+		}
+	}
+	c.missed, c.old, c.missedReactions = nil, nil, nil
+	c.handleMsg, c.handleReaction = onMessage, onReaction
 	return nil
 }
 
@@ -206,6 +214,9 @@ func (c *Client) handleEvent(ctx context.Context, event any) error {
 	case *events.Message:
 		if event.IsEdit {
 			return nil
+		}
+		if reaction := event.Message.GetReactionMessage(); reaction != nil {
+			return c.handleReactionMessage(ctx, event.Info, reaction)
 		}
 		return c.handleMessage(ctx, event.Info, toContent(event.Message))
 	case *events.UndecryptableMessage:
