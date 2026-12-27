@@ -12,10 +12,10 @@ import (
 	"github.com/matthewCudby22896/message-sentry/internal/common"
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry"
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/db"
-	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/instagramclient"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/instagram2"
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/pushover"
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
-	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/whatsappclient"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/whatsapp2"
 )
 
 func main() {
@@ -31,12 +31,12 @@ func main() {
 
 	// Instagram.
 	if !*disableInstagram {
-		clients[types.Instagram] = instagramclient.NewPersistentClient(getInstagramCredentials())
+		clients[types.Instagram] = instagram2.NewClient(getInstagramCredentials())
 	}
 
 	// WhatsApp.
 	if !*disableWhatsApp {
-		whatsapp, err := whatsappclient.NewClient(ctx, filepath.Join(common.ProgramDirectory(), "whatsapp.db"))
+		whatsapp, err := whatsapp2.NewClient(ctx, filepath.Join(common.ProgramDirectory(), "whatsapp.db"))
 		if err != nil {
 			log.Fatal().Msgf("creating WhatsApp client: %s", err)
 		}

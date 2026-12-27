@@ -59,7 +59,7 @@ func (s *Service) Start(ctx context.Context) error {
 	// Link()
 	for app, client := range s.clients {
 		if err := s.link(ctx, app, client); err != nil {
-			return fmt.Errorf("syncing %s: %w", app, err)
+			return fmt.Errorf("linking %s: %w", app, err)
 		}
 	}
 
@@ -92,7 +92,7 @@ func (s *Service) link(ctx context.Context, app types.App, client ChatClient) er
 	log.Debug().Msgf("%s link running", app)
 	messages, reactions, err := client.Link(ctx, time.Now().Add(-maxHistory))
 	if err != nil {
-		return fmt.Errorf("linking: %w", err)
+		return err
 	}
 
 	err = s.insertMessagesAndReactions(ctx, messages, reactions)
@@ -108,7 +108,7 @@ func (s *Service) sync(ctx context.Context, app types.App, client ChatClient) er
 	log.Debug().Msgf("%s sync running", app)
 	messages, reactions, err := client.CatchUp(ctx, time.Now().Add(-maxHistory))
 	if err != nil {
-		return fmt.Errorf("syncing: %w", err)
+		return err
 	}
 
 	err = s.insertMessagesAndReactions(ctx, messages, reactions)
@@ -120,6 +120,7 @@ func (s *Service) sync(ctx context.Context, app types.App, client ChatClient) er
 	return nil
 }
 
+// insertMessagesAndReactions saves the messages first, as a reaction can only be saved if its message is.
 func (s *Service) insertMessagesAndReactions(ctx context.Context, messages []types.Message, reactions []types.Reaction) error {
 	for _, msg := range messages {
 		if err := s.saveMessage(ctx, msg); err != nil {
@@ -147,10 +148,7 @@ func (s *Service) saveMessage(ctx context.Context, msg types.Message) error {
 	if err := s.db.InsertThread(ctx, types.Thread{App: msg.App, ID: msg.ThreadID}); err != nil {
 		return err
 	}
-	if err := s.db.InsertMessage(ctx, msg); err != nil {
-		return err
-	}
-	return nil
+	return s.db.InsertMessage(ctx, msg)
 }
 
 // saveReaction marks a message as reacted to. Only the user's own reactions count as replies, so
