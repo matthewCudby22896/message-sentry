@@ -55,43 +55,34 @@ func (db *DB) InsertThread(ctx context.Context, thread types.Thread) error {
 // InsertMessage saves a message, doing nothing if it's already saved. Its thread must be saved first.
 func (db *DB) InsertMessage(ctx context.Context, msg types.Message) error {
 	_, err := db.conn.ExecContext(ctx, `
-		INSERT INTO messages (app, id, thread_id, sender_id, sender_name, content, sent_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO messages (app, id, thread_id, sender_id, sender_name, content, sent_at, reacted_to)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (app, id) DO NOTHING`,
-		msg.App, msg.ID, msg.ThreadID, msg.SenderID, msg.SenderName, msg.Content, msg.SentAt.Unix())
+		msg.App, msg.ID, msg.ThreadID, msg.SenderID, msg.SenderName, msg.Content, msg.SentAt.Unix(), msg.ReactedTo)
 	if err != nil {
 		return fmt.Errorf("inserting message %s: %w", msg.ID, err)
 	}
 	return nil
 }
 
-// ListMessages lists the n most recently sent messages in an app, newest first.
-func (db *DB) ListMessages(ctx context.Context, app types.App, n int) ([]types.Message, error) {
-	rows, err := db.conn.QueryContext(ctx, `
-		SELECT app, id, thread_id, sender_id, sender_name, content, sent_at
-		FROM messages
-		WHERE app = ?
-		ORDER BY sent_at DESC
-		LIMIT ?`, app, n)
+// MarkReactedTo marks a message as reacted to by the user. It returns [types.ErrNotFound] if the
+// message isn't saved.
+func (db *DB) MarkReactedTo(ctx context.Context, app types.App, messageID string) error {
+	result, err := db.conn.ExecContext(ctx, `
+		UPDATE messages
+		SET reacted_to = 1
+		WHERE app = ? AND id = ?`, app, messageID)
 	if err != nil {
-		return nil, fmt.Errorf("querying messages: %w", err)
+		return fmt.Errorf("marking message %s as reacted to: %w", messageID, err)
 	}
-	defer rows.Close()
-
-	var messages []types.Message
-	for rows.Next() {
-		var msg types.Message
-		var sentAt int64
-		if err := rows.Scan(&msg.App, &msg.ID, &msg.ThreadID, &msg.SenderID, &msg.SenderName, &msg.Content, &sentAt); err != nil {
-			return nil, fmt.Errorf("scanning message: %w", err)
-		}
-		msg.SentAt = time.Unix(sentAt, 0)
-		messages = append(messages, msg)
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("counting updated messages: %w", err)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading messages: %w", err)
+	if updated == 0 {
+		return fmt.Errorf("marking message %s as reacted to: %w", messageID, types.ErrNotFound)
 	}
-	return messages, nil
+	return nil
 }
 
 // ListThreads lists every saved thread.
@@ -145,26 +136,30 @@ func (db *DB) ListThreadParticipants(ctx context.Context, thread types.Thread) (
 	return participants, nil
 }
 
-// GetLastMessageFrom returns the newest message in a thread from the given sender. It returns
-// false if there isn't one.
-func (db *DB) GetLastMessageFrom(ctx context.Context, thread types.Thread, senderID string) (types.Message, bool, error) {
-	msg, found, err := db.getMessage(ctx, `
-		SELECT app, id, thread_id, sender_id, sender_name, content, sent_at
+// GetLastUserResponseTime returns when the newest message that the user sent or reacted to in a thread
+// was sent. For a reaction, that's when the message was sent, not when they reacted. It returns the
+// zero time if they haven't responded.
+func (db *DB) GetLastUserResponseTime(ctx context.Context, thread types.Thread) (time.Time, error) {
+	var sentAt sql.NullInt64 // NULL if there are no matching messages.
+	err := db.conn.QueryRowContext(ctx, `
+		SELECT MAX(sent_at)
 		FROM messages
-		WHERE app = ? AND thread_id = ? AND sender_id = ?
-		ORDER BY sent_at DESC
-		LIMIT 1`, thread.App, thread.ID, senderID)
+		WHERE app = ? AND thread_id = ? AND (sender_id = ? OR reacted_to = 1)`,
+		thread.App, thread.ID, types.OwnID).Scan(&sentAt)
 	if err != nil {
-		return types.Message{}, false, fmt.Errorf("getting last message from %s in thread %s: %w", senderID, thread.ID, err)
+		return time.Time{}, fmt.Errorf("getting last user response time in thread %s: %w", thread.ID, err)
 	}
-	return msg, found, nil
+	if !sentAt.Valid {
+		return time.Time{}, nil
+	}
+	return time.Unix(sentAt.Int64, 0), nil
 }
 
 // GetFirstMessageNotFromXAfterY returns the oldest message in a thread that was sent after time y by
 // anyone other than sender x. It returns false if there isn't one.
 func (db *DB) GetFirstMessageNotFromXAfterY(ctx context.Context, thread types.Thread, x string, y time.Time) (types.Message, bool, error) {
 	msg, found, err := db.getMessage(ctx, `
-		SELECT app, id, thread_id, sender_id, sender_name, content, sent_at
+		SELECT app, id, thread_id, sender_id, sender_name, content, sent_at, reacted_to
 		FROM messages
 		WHERE app = ? AND thread_id = ? AND sender_id != ? AND sent_at > ?
 		ORDER BY sent_at ASC
@@ -251,7 +246,7 @@ func (db *DB) getMessage(ctx context.Context, query string, args ...any) (types.
 	var msg types.Message
 	var sentAt int64
 	err := db.conn.QueryRowContext(ctx, query, args...).
-		Scan(&msg.App, &msg.ID, &msg.ThreadID, &msg.SenderID, &msg.SenderName, &msg.Content, &sentAt)
+		Scan(&msg.App, &msg.ID, &msg.ThreadID, &msg.SenderID, &msg.SenderName, &msg.Content, &sentAt, &msg.ReactedTo)
 	if errors.Is(err, sql.ErrNoRows) {
 		return types.Message{}, false, nil
 	}

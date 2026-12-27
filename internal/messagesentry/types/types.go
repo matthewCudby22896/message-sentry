@@ -1,7 +1,13 @@
 // Package types contains types shared between packages.
 package types
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrNotFound is returned when something isn't in the database.
+var ErrNotFound = errors.New("not found")
 
 // OwnID is the sender ID of the user's own messages, whichever app they're from.
 const OwnID = "me"
@@ -35,6 +41,14 @@ type Message struct {
 	SenderName string
 	Content    string // text, or a placeholder such as "[photo]"
 	SentAt     time.Time
+	ReactedTo  bool // whether the user has reacted to it
+}
+
+// Reaction is a reaction to a message.
+type Reaction struct {
+	App       App
+	MessageID string
+	SenderID  string // OwnID if made by the user
 }
 
 // Alert marks a thread that is overdue a reply.

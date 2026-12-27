@@ -6,4 +6,5 @@ linters:
       exclude-functions:
         - (*database/sql.Rows).Close
         - (*database/sql.DB).Close
+        - (*github.com/matthewCudby22896/message-sentry/internal/messagesentry/db.DB).Close
         - (io.ReadCloser).Close

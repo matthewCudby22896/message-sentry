@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"os"
 	"path/filepath"
 
@@ -18,20 +19,28 @@ import (
 )
 
 func main() {
-	log.Logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr}).
-		Level(zerolog.DebugLevel).
-		With().Timestamp().Logger()
+	disableInstagram := flag.Bool("disable-instagram", false, "don't connect to Instagram or send reminders for it")
+	disableWhatsApp := flag.Bool("disable-whatsapp", false, "don't connect to WhatsApp or send reminders for it")
+	flag.Parse()
+
+	log.Logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr}).Level(zerolog.DebugLevel).With().Timestamp().Logger()
 
 	ctx := context.Background()
 
-	username, password := getUserCredentials()
-	whatsapp, err := whatsappclient.NewClient(ctx, filepath.Join(common.ProgramDirectory(), "whatsapp.db"))
-	if err != nil {
-		log.Fatal().Msgf("creating WhatsApp client: %s", err)
+	clients := make(map[types.App]messagesentry.ChatClient)
+
+	// Instagram.
+	if !*disableInstagram {
+		clients[types.Instagram] = instagramclient.NewPersistentClient(getInstagramCredentials())
 	}
-	clients := map[types.App]messagesentry.ChatClient{
-		types.Instagram: instagramclient.NewPersistentClient(username, password),
-		types.WhatsApp:  whatsapp,
+
+	// WhatsApp.
+	if !*disableWhatsApp {
+		whatsapp, err := whatsappclient.NewClient(ctx, filepath.Join(common.ProgramDirectory(), "whatsapp.db"))
+		if err != nil {
+			log.Fatal().Msgf("creating WhatsApp client: %s", err)
+		}
+		clients[types.WhatsApp] = whatsapp
 	}
 
 	notifier := pushover.NewClient(getPushoverCredentials())
@@ -40,18 +49,15 @@ func main() {
 	if err != nil {
 		log.Fatal().Msgf("opening database: %s", err)
 	}
-	defer func() {
-		if err := db.Close(); err != nil {
-			log.Error().Msgf("closing database: %s", err)
-		}
-	}()
+	// TODO: Stop the linter moaning.
+	defer db.Close()
 
 	if err := messagesentry.NewService(clients, db, notifier).Start(ctx); err != nil {
 		log.Fatal().Msgf("running service: %s", err)
 	}
 }
 
-func getUserCredentials() (string, string) {
+func getInstagramCredentials() (string, string) {
 	username := os.Getenv("IG_USERNAME")
 	if username == "" {
 		log.Fatal().Msg("IG_USERNAME is not set")

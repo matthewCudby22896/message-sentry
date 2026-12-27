@@ -170,12 +170,13 @@ func (c *Client) waitForOldChats(ctx context.Context) error {
 	}
 }
 
-// Connect passes each new message to f. It blocks until ctx is cancelled or WhatsApp ends the session.
+// Connect passes each new message to onMessage. It blocks until ctx is cancelled or WhatsApp ends the
+// session. Reactions aren't supported yet, so the last parameter is unused.
 // [Client.LoadMessagesSince] must be called first.
-func (c *Client) Connect(ctx context.Context, f func(context.Context, types.Message) error) {
+func (c *Client) Connect(ctx context.Context, onMessage func(context.Context, types.Message) error, _ func(context.Context, types.Reaction) error) {
 	defer c.wa.Disconnect()
 
-	if err := c.startHandling(ctx, f); err != nil {
+	if err := c.startHandling(ctx, onMessage); err != nil {
 		log.Error().Msgf("handling WhatsApp messages: %s", err)
 		return
 	}

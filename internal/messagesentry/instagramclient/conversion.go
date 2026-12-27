@@ -2,6 +2,7 @@ package instagramclient
 
 import (
 	"cmp"
+	"slices"
 	"strconv"
 
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
@@ -9,28 +10,7 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 )
 
-// clientEventToMessage converts a new message event to a [types.Message]. It returns false for
-// all other events.
-func clientEventToMessage(event slidetypes.ClientEvent, ownID int64) (types.Message, bool) {
-	delta, ok := event.(*slidetypes.Delta)
-	if !ok {
-		return types.Message{}, false
-	}
-	e, ok := delta.Data.(*slidetypes.NewMessageEvent)
-	if !ok || e.Message == nil {
-		return types.Message{}, false
-	}
-
-	// These are the same ID, but the first is sometimes empty.
-	threadID := cmp.Or(delta.ThreadIGID, e.Message.ThreadFBID)
-	return toMessage(e.Message, threadID, ownID), true
-}
-
 func toMessage(msg *slidetypes.Message, threadID string, ownID int64) types.Message {
-	senderID := strconv.FormatInt(msg.SenderFBID, 10)
-	if msg.SenderFBID == ownID {
-		senderID = types.OwnID
-	}
 	senderName := "unknown"
 	if msg.Sender != nil {
 		senderName = msg.Sender.Name
@@ -39,9 +19,28 @@ func toMessage(msg *slidetypes.Message, threadID string, ownID int64) types.Mess
 		App:        types.Instagram,
 		ID:         msg.ID,
 		ThreadID:   threadID,
-		SenderID:   senderID,
+		SenderID:   toSenderID(msg.SenderFBID, ownID),
 		SenderName: senderName,
 		Content:    cmp.Or(msg.TextBody, "["+msg.ContentType+"]"),
 		SentAt:     msg.TimestampMS.Time,
+		ReactedTo: slices.ContainsFunc(msg.Reactions, func(reaction *slidetypes.Reaction) bool {
+			return reaction.SenderFBID == ownID
+		}),
 	}
+}
+
+func toReaction(event *slidetypes.CreateReactionEvent, ownID int64) types.Reaction {
+	return types.Reaction{
+		App:       types.Instagram,
+		MessageID: event.MessageID,
+		SenderID:  toSenderID(event.Reaction.SenderFBID, ownID),
+	}
+}
+
+// toSenderID converts an Instagram user ID to a sender ID, which is [types.OwnID] for the user.
+func toSenderID(userID, ownID int64) string {
+	if userID == ownID {
+		return types.OwnID
+	}
+	return strconv.FormatInt(userID, 10)
 }

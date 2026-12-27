@@ -54,20 +54,15 @@ func (s *Service) flagUnanswered(ctx context.Context) error {
 	}
 
 	for _, thread := range threads {
-		lastReply, found, err := s.db.GetLastMessageFrom(ctx, thread, types.OwnID)
+		lastResponse, err := s.db.GetLastUserResponseTime(ctx, thread)
 		if err != nil {
 			return err
 		}
-
-		sentAt := time.Unix(0, 0)
-		if found {
-			sentAt = lastReply.SentAt
-			if err := s.db.DeleteAnsweredAlert(ctx, thread, sentAt); err != nil {
-				return err
-			}
+		if err := s.db.DeleteAnsweredAlert(ctx, thread, lastResponse); err != nil {
+			return err
 		}
 
-		firstMessageAfterFinalReply, found, err := s.db.GetFirstMessageNotFromXAfterY(ctx, thread, types.OwnID, sentAt)
+		firstMessageAfterFinalReply, found, err := s.db.GetFirstMessageNotFromXAfterY(ctx, thread, types.OwnID, lastResponse)
 		if err != nil {
 			return err
 		}
@@ -96,6 +91,9 @@ func (s *Service) dispatchAlerts(ctx context.Context) error {
 	}
 
 	for _, alert := range alerts {
+		if _, enabled := s.clients[alert.App]; !enabled {
+			continue // we wouldn't know if it's been answered.
+		}
 		// If there's been no reminder, this is the zero time, which is always long enough ago.
 		if time.Since(alert.NotifiedAtTimestamp) < renotifyInterval {
 			continue

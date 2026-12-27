@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS messages (
     sender_name      TEXT    NOT NULL,  -- name when the message was saved
     content          TEXT    NOT NULL,  -- text, or a placeholder such as "[photo]"
     sent_at          INTEGER NOT NULL,  -- Unix seconds
+    reacted_to       INTEGER NOT NULL DEFAULT 0,  -- 1 if the user has reacted to it, 0 otherwise
     insert_timestamp INTEGER NOT NULL DEFAULT (unixepoch()),  -- Unix seconds, when the row was saved
     PRIMARY KEY (app, id),
     FOREIGN KEY (app, thread_id) REFERENCES threads (app, id)

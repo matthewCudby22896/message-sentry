@@ -3,6 +3,7 @@ package messagesentry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 )
 
-const maxHistory = 14 * 24 * time.Hour // how far back to load messages on an app's first run
+const maxHistory = 14 * 24 * time.Hour
 
 type Service struct {
 	clients  map[types.App]ChatClient
@@ -22,22 +23,22 @@ type Service struct {
 
 type ChatClient interface {
 	Authenticate(ctx context.Context) error
-	Connect(ctx context.Context, f func(context.Context, types.Message) error)
+	Connect(ctx context.Context, onMessage func(context.Context, types.Message) error, onReaction func(context.Context, types.Reaction) error)
 	LoadMessagesSince(ctx context.Context, since time.Time) ([]types.Message, error)
 }
 
 type Database interface {
 	InsertThread(ctx context.Context, thread types.Thread) error
 	InsertMessage(ctx context.Context, msg types.Message) error
-	ListMessages(ctx context.Context, app types.App, n int) ([]types.Message, error)
+	MarkReactedTo(ctx context.Context, app types.App, messageID string) error
 	ListThreads(ctx context.Context) ([]types.Thread, error)
 	ListThreadParticipants(ctx context.Context, thread types.Thread) ([]types.Participant, error)
-	GetLastMessageFrom(ctx context.Context, thread types.Thread, senderID string) (types.Message, bool, error)
+	GetLastUserResponseTime(ctx context.Context, thread types.Thread) (time.Time, error)
 	GetFirstMessageNotFromXAfterY(ctx context.Context, thread types.Thread, x string, y time.Time) (types.Message, bool, error)
 	InsertAlert(ctx context.Context, alert types.Alert) error
-	DeleteAnsweredAlert(ctx context.Context, thread types.Thread, repliedAt time.Time) error
 	ListAlerts(ctx context.Context) ([]types.Alert, error)
 	UpdateAlert(ctx context.Context, alert types.Alert) error
+	DeleteAnsweredAlert(ctx context.Context, thread types.Thread, repliedAt time.Time) error
 }
 
 type Notifier interface {
@@ -63,7 +64,7 @@ func (s *Service) Start(ctx context.Context) error {
 
 	for app, client := range s.clients {
 		g.Go(func() error {
-			client.Connect(ctx, s.saveMessage)
+			client.Connect(ctx, s.saveMessage, s.saveReaction)
 			if ctx.Err() != nil {
 				return nil // we were asked to stop.
 			}
@@ -76,15 +77,11 @@ func (s *Service) Start(ctx context.Context) error {
 	return g.Wait()
 }
 
-// sync fetches and saves any of an app's messages that are missing from the database.
+// sync fetches and saves an app's recent messages. It always goes back the full maxHistory, as the
+// user may have reacted to a message that's already saved.
 func (s *Service) sync(ctx context.Context, app types.App, client ChatClient) error {
 	log.Debug().Msgf("%s sync running", app)
-	since, err := s.getSyncStart(ctx, app)
-	if err != nil {
-		return fmt.Errorf("getting sync start: %w", err)
-	}
-
-	messages, err := client.LoadMessagesSince(ctx, since)
+	messages, err := client.LoadMessagesSince(ctx, time.Now().Add(-maxHistory))
 	if err != nil {
 		return fmt.Errorf("loading messages: %w", err)
 	}
@@ -103,18 +100,29 @@ func (s *Service) saveMessage(ctx context.Context, msg types.Message) error {
 	if err := s.db.InsertThread(ctx, types.Thread{App: msg.App, ID: msg.ThreadID}); err != nil {
 		return err
 	}
-	return s.db.InsertMessage(ctx, msg)
+	if err := s.db.InsertMessage(ctx, msg); err != nil {
+		return err
+	}
+	if msg.ReactedTo {
+		// The message may have been saved before the user reacted to it.
+		if err := s.db.MarkReactedTo(ctx, msg.App, msg.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// getSyncStart returns when to load an app's messages from: a day before its most recent saved
-// message, in case an earlier one failed to save, or maxHistory ago if it has none.
-func (s *Service) getSyncStart(ctx context.Context, app types.App) (time.Time, error) {
-	messages, err := s.db.ListMessages(ctx, app, 1)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("listing messages: %w", err)
+// saveReaction marks a message as reacted to. Only the user's own reactions count as replies, so
+// it ignores everyone else's.
+func (s *Service) saveReaction(ctx context.Context, reaction types.Reaction) error {
+	if reaction.SenderID != types.OwnID {
+		return nil
 	}
-	if len(messages) == 0 {
-		return time.Now().Add(-maxHistory), nil
+	err := s.db.MarkReactedTo(ctx, reaction.App, reaction.MessageID)
+	if errors.Is(err, types.ErrNotFound) {
+		// A message that isn't saved can't have an alert, so there's nothing to answer.
+		log.Debug().Msgf("ignoring %s reaction: %s", reaction.App, err)
+		return nil
 	}
-	return messages[0].SentAt.AddDate(0, 0, -1), nil
+	return err
 }

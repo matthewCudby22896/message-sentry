@@ -2,6 +2,7 @@
 package instagramclient
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -30,11 +31,12 @@ import (
 const pageDelay = 2 * time.Second
 
 type PersistentClient struct {
-	username  string
-	password  string
-	client    *instameow.Client
-	ownID     int64 // set by Authenticate
-	handleMsg func(context.Context, types.Message) error
+	username       string
+	password       string
+	client         *instameow.Client
+	ownID          int64 // set by Authenticate
+	handleMsg      func(context.Context, types.Message) error
+	handleReaction func(context.Context, types.Reaction) error
 }
 
 func NewPersistentClient(username, password string) *PersistentClient {
@@ -49,12 +51,26 @@ func NewPersistentClient(username, password string) *PersistentClient {
 	return c
 }
 
+// handleEvent passes on new messages and reactions, ignoring all other events.
 func (c *PersistentClient) handleEvent(ctx context.Context, event slidetypes.ClientEvent) error {
-	msg, isMsg := clientEventToMessage(event, c.ownID)
-	if !isMsg || c.handleMsg == nil {
+	delta, ok := event.(*slidetypes.Delta)
+	if !ok || c.handleMsg == nil || c.handleReaction == nil {
 		return nil
 	}
-	return c.handleMsg(ctx, msg)
+
+	switch e := delta.Data.(type) {
+	case *slidetypes.NewMessageEvent:
+		if e.Message == nil {
+			return nil
+		}
+		// These are the same ID, but the first is sometimes empty.
+		threadID := cmp.Or(delta.ThreadIGID, e.Message.ThreadFBID)
+		return c.handleMsg(ctx, toMessage(e.Message, threadID, c.ownID))
+
+	case *slidetypes.CreateReactionEvent:
+		return c.handleReaction(ctx, toReaction(e, c.ownID))
+	}
+	return nil
 }
 
 func (c *PersistentClient) Authenticate(ctx context.Context) error {
@@ -158,10 +174,11 @@ func (c *PersistentClient) saveCurrentSession() error {
 	return nil
 }
 
-// Connect listens for events, passing each one to the event handler. It blocks until ctx is
-// cancelled or the connection can't be resumed. [PersistentClient.Authenticate] must be called first.
-func (c *PersistentClient) Connect(ctx context.Context, f func(context.Context, types.Message) error) {
-	c.handleMsg = f
+// Connect passes each new message to onMessage, and each new reaction to onReaction. It blocks until
+// ctx is cancelled or the connection can't be resumed.
+func (c *PersistentClient) Connect(ctx context.Context, onMessage func(context.Context, types.Message) error, onReaction func(context.Context, types.Reaction) error) {
+	c.handleMsg = onMessage
+	c.handleReaction = onReaction
 	c.client.Connect(ctx)
 }
 
