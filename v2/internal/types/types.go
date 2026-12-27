@@ -8,6 +8,12 @@ type Thread struct {
 	ID string
 }
 
+// Participant is someone who has sent a message in a thread.
+type Participant struct {
+	ID   string
+	Name string
+}
+
 // Message is a message sent in a chat.
 type Message struct {
 	ID         string

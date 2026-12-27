@@ -31,10 +31,13 @@ type Database interface {
 	InsertMessage(ctx context.Context, msg types.Message) error
 	ListMessages(ctx context.Context, n int) ([]types.Message, error)
 	ListThreads(ctx context.Context) ([]types.Thread, error)
+	ListThreadParticipants(ctx context.Context, threadID string) ([]types.Participant, error)
 	GetLastMessageFrom(ctx context.Context, threadID, senderID string) (types.Message, bool, error)
 	GetFirstMessageNotFromXAfterY(ctx context.Context, threadID, x string, y time.Time) (types.Message, bool, error)
 	InsertAlert(ctx context.Context, alert types.Alert) error
-	DeleteAlert(ctx context.Context, threadID string) error
+	DeleteAnsweredAlert(ctx context.Context, threadID string, repliedAt time.Time) error
+	ListAlerts(ctx context.Context) ([]types.Alert, error)
+	UpdateAlert(ctx context.Context, alert types.Alert) error
 }
 
 type Notifier interface {

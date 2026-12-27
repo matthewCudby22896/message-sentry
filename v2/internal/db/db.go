@@ -112,6 +112,32 @@ func (db *DB) ListThreads(ctx context.Context) ([]types.Thread, error) {
 	return threads, nil
 }
 
+// ListThreadParticipants lists everyone who has sent a saved message in a thread, ordered by name.
+func (db *DB) ListThreadParticipants(ctx context.Context, threadID string) ([]types.Participant, error) {
+	rows, err := db.conn.QueryContext(ctx, `
+		SELECT DISTINCT sender_id, sender_name
+		FROM messages
+		WHERE thread_id = ?
+		ORDER BY sender_name`, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("querying participants of thread %s: %w", threadID, err)
+	}
+	defer rows.Close()
+
+	var participants []types.Participant
+	for rows.Next() {
+		var participant types.Participant
+		if err := rows.Scan(&participant.ID, &participant.Name); err != nil {
+			return nil, fmt.Errorf("scanning participant of thread %s: %w", threadID, err)
+		}
+		participants = append(participants, participant)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading participants of thread %s: %w", threadID, err)
+	}
+	return participants, nil
+}
+
 // GetLastMessageFrom returns the newest message in a thread from the given sender. It returns
 // false if there isn't one.
 func (db *DB) GetLastMessageFrom(ctx context.Context, threadID, senderID string) (types.Message, bool, error) {
@@ -156,11 +182,59 @@ func (db *DB) InsertAlert(ctx context.Context, alert types.Alert) error {
 	return nil
 }
 
-// DeleteAlert deletes a thread's alert, doing nothing if it doesn't have one.
-func (db *DB) DeleteAlert(ctx context.Context, threadID string) error {
-	_, err := db.conn.ExecContext(ctx, `DELETE FROM alerts WHERE thread_id = ?`, threadID)
+// DeleteAnsweredAlert deletes a thread's alert if its oldest missed message was sent at or before
+// repliedAt, doing nothing otherwise.
+func (db *DB) DeleteAnsweredAlert(ctx context.Context, threadID string, repliedAt time.Time) error {
+	_, err := db.conn.ExecContext(ctx, `
+		DELETE FROM alerts
+		WHERE thread_id = ? AND oldest_missed_message_timestamp <= ?`,
+		threadID, repliedAt.Unix())
 	if err != nil {
-		return fmt.Errorf("deleting alert for thread %s: %w", threadID, err)
+		return fmt.Errorf("deleting answered alert for thread %s: %w", threadID, err)
+	}
+	return nil
+}
+
+// ListAlerts lists every alert.
+func (db *DB) ListAlerts(ctx context.Context) ([]types.Alert, error) {
+	rows, err := db.conn.QueryContext(ctx, `
+		SELECT thread_id, oldest_missed_message_timestamp, notified_at_timestamp, notified_count
+		FROM alerts`)
+	if err != nil {
+		return nil, fmt.Errorf("querying alerts: %w", err)
+	}
+	defer rows.Close()
+
+	var alerts []types.Alert
+	for rows.Next() {
+		var alert types.Alert
+		var oldest int64
+		var notifiedAt sql.NullInt64
+		if err := rows.Scan(&alert.ThreadID, &oldest, &notifiedAt, &alert.NotifiedCount); err != nil {
+			return nil, fmt.Errorf("scanning alert: %w", err)
+		}
+		alert.OldestMissedMessageTimestamp = time.Unix(oldest, 0)
+		if notifiedAt.Valid {
+			alert.NotifiedAtTimestamp = time.Unix(notifiedAt.Int64, 0)
+		}
+		alerts = append(alerts, alert)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading alerts: %w", err)
+	}
+	return alerts, nil
+}
+
+// UpdateAlert saves an alert's reminder time and count, doing nothing if the alert no longer exists.
+func (db *DB) UpdateAlert(ctx context.Context, alert types.Alert) error {
+	notifiedAt := sql.NullInt64{Int64: alert.NotifiedAtTimestamp.Unix(), Valid: !alert.NotifiedAtTimestamp.IsZero()}
+	_, err := db.conn.ExecContext(ctx, `
+		UPDATE alerts
+		SET notified_at_timestamp = ?, notified_count = ?
+		WHERE thread_id = ?`,
+		notifiedAt, alert.NotifiedCount, alert.ThreadID)
+	if err != nil {
+		return fmt.Errorf("updating alert for thread %s: %w", alert.ThreadID, err)
 	}
 	return nil
 }

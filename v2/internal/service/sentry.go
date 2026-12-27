@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/rs/zerolog/log"
-
 	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
 )
 
 const (
-	pollInterval = time.Minute
+	pollInterval = 5 * time.Second
 	maxReplyTime = 1 * time.Minute
 )
 
@@ -24,14 +22,25 @@ func (s *Service) pollUnanswered(ctx context.Context, ownID string) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := s.flagUnanswered(ctx, ownID); err != nil {
+			if err := s.updateAndDispatchAlerts(ctx, ownID); err != nil {
 				if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 					return nil
 				}
-				return fmt.Errorf("flagging unanswered messages: %w", err)
+				return err
 			}
 		}
 	}
+}
+
+// updateAndDispatchAlerts updates the alerts, then sends any reminders that are due.
+func (s *Service) updateAndDispatchAlerts(ctx context.Context, ownID string) error {
+	if err := s.flagUnanswered(ctx, ownID); err != nil {
+		return fmt.Errorf("flagging unanswered messages: %w", err)
+	}
+	if err := s.dispatchAlerts(ctx, ownID); err != nil {
+		return fmt.Errorf("dispatching alerts: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
@@ -49,6 +58,9 @@ func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
 		sentAt := time.Unix(0, 0)
 		if found {
 			sentAt = lastReply.SentAt
+			if err := s.db.DeleteAnsweredAlert(ctx, thread.ID, sentAt); err != nil {
+				return err
+			}
 		}
 
 		firstMessageAfterFinalReply, found, err := s.db.GetFirstMessageNotFromXAfterY(ctx, thread.ID, ownID, sentAt)
@@ -57,13 +69,8 @@ func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
 		}
 		if !found || time.Since(firstMessageAfterFinalReply.SentAt) <= maxReplyTime {
 			// Either user is most recent reply, or a reply is not yet overdue.
-			if err := s.db.DeleteAlert(ctx, thread.ID); err != nil {
-				return err
-			}
 			continue
 		}
-
-		log.Info().Msgf("no reply to %s since %s", firstMessageAfterFinalReply.SenderName, firstMessageAfterFinalReply.SentAt.Local().Format("02 Jan 15:04"))
 
 		if err := s.db.InsertAlert(ctx, types.Alert{
 			ThreadID:                     thread.ID,

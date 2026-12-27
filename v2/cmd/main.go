@@ -11,7 +11,7 @@ import (
 	"github.com/matthewCudby22896/message-sentry/v2/internal/client"
 	"github.com/matthewCudby22896/message-sentry/v2/internal/common"
 	"github.com/matthewCudby22896/message-sentry/v2/internal/db"
-	"github.com/matthewCudby22896/message-sentry/v2/internal/ntfy"
+	"github.com/matthewCudby22896/message-sentry/v2/internal/pushover"
 	"github.com/matthewCudby22896/message-sentry/v2/internal/service"
 )
 
@@ -24,7 +24,7 @@ func main() {
 
 	username, password := getUserCredentials()
 	client := client.NewPersistentClient(username, password)
-	notifier := ntfy.NewClient(getNtfyTopic())
+	notifier := pushover.NewClient(getPushoverCredentials())
 
 	db, err := db.Open(filepath.Join(common.ProgramDirectory(), "message-sentry.db"))
 	if err != nil {
@@ -53,10 +53,14 @@ func getUserCredentials() (string, string) {
 	return username, password
 }
 
-func getNtfyTopic() string {
-	topic := os.Getenv("NTFY_TOPIC")
-	if topic == "" {
-		log.Fatal().Msg("NTFY_TOPIC is not set")
+func getPushoverCredentials() (string, string) {
+	apiToken := os.Getenv("PUSHOVER_API_TOKEN")
+	if apiToken == "" {
+		log.Fatal().Msg("PUSHOVER_API_TOKEN is not set")
 	}
-	return topic
+	userKey := os.Getenv("PUSHOVER_USER_KEY")
+	if userKey == "" {
+		log.Fatal().Msg("PUSHOVER_USER_KEY is not set")
+	}
+	return apiToken, userKey
 }
