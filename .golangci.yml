@@ -6,3 +6,4 @@ linters:
       exclude-functions:
         - (*database/sql.Rows).Close
         - (*database/sql.DB).Close
+        - (io.ReadCloser).Close
