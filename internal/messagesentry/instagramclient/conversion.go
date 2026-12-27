@@ -1,10 +1,10 @@
-package client
+package instagramclient
 
 import (
 	"cmp"
 	"strconv"
 
-	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"
 )

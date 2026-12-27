@@ -8,11 +8,11 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/matthewCudby22896/message-sentry/v2/internal/client"
-	"github.com/matthewCudby22896/message-sentry/v2/internal/common"
-	"github.com/matthewCudby22896/message-sentry/v2/internal/db"
-	"github.com/matthewCudby22896/message-sentry/v2/internal/pushover"
-	"github.com/matthewCudby22896/message-sentry/v2/internal/service"
+	"github.com/matthewCudby22896/message-sentry/internal/common"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/db"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/instagramclient"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/pushover"
 )
 
 func main() {
@@ -23,7 +23,7 @@ func main() {
 	ctx := context.Background()
 
 	username, password := getUserCredentials()
-	client := client.NewPersistentClient(username, password)
+	client := instagramclient.NewPersistentClient(username, password)
 	notifier := pushover.NewClient(getPushoverCredentials())
 
 	db, err := db.Open(filepath.Join(common.ProgramDirectory(), "message-sentry.db"))
@@ -36,7 +36,7 @@ func main() {
 		}
 	}()
 
-	if err := service.NewService(client, db, notifier).Start(ctx); err != nil {
+	if err := messagesentry.NewService(client, db, notifier).Start(ctx); err != nil {
 		log.Fatal().Msgf("running service: %s", err)
 	}
 }

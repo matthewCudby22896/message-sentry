@@ -1,5 +1,5 @@
-// Package service saves Instagram messages and flags chats that are waiting for a reply.
-package service
+// Package messagesentry saves Instagram messages and flags chats that are waiting for a reply.
+package messagesentry
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 )
 
 type Service struct {

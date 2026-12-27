@@ -1,0 +1,136 @@
+package messagesentry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/rs/zerolog/log"
+
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
+)
+
+const (
+	pollInterval     = 5 * time.Second // how often to check for overdue chats
+	maxReplyTime     = 1 * time.Minute // how long before a chat is overdue
+	renotifyInterval = time.Hour       // how long between reminders for the same chat
+)
+
+func (s *Service) pollUnanswered(ctx context.Context, ownID string) error {
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := s.updateAndDispatchAlerts(ctx, ownID); err != nil {
+				if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+					return nil
+				}
+				return err
+			}
+		}
+	}
+}
+
+// updateAndDispatchAlerts updates the alerts, then sends any reminders that are due.
+func (s *Service) updateAndDispatchAlerts(ctx context.Context, ownID string) error {
+	if err := s.flagUnanswered(ctx, ownID); err != nil {
+		return fmt.Errorf("flagging unanswered messages: %w", err)
+	}
+	if err := s.dispatchAlerts(ctx, ownID); err != nil {
+		return fmt.Errorf("dispatching alerts: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
+	threads, err := s.db.ListThreads(ctx)
+	if err != nil {
+		return fmt.Errorf("listing threads: %w", err)
+	}
+
+	for _, thread := range threads {
+		lastReply, found, err := s.db.GetLastMessageFrom(ctx, thread.ID, ownID)
+		if err != nil {
+			return err
+		}
+
+		sentAt := time.Unix(0, 0)
+		if found {
+			sentAt = lastReply.SentAt
+			if err := s.db.DeleteAnsweredAlert(ctx, thread.ID, sentAt); err != nil {
+				return err
+			}
+		}
+
+		firstMessageAfterFinalReply, found, err := s.db.GetFirstMessageNotFromXAfterY(ctx, thread.ID, ownID, sentAt)
+		if err != nil {
+			return err
+		}
+		if !found || time.Since(firstMessageAfterFinalReply.SentAt) <= maxReplyTime {
+			// Either user is most recent reply, or a reply is not yet overdue.
+			continue
+		}
+
+		if err := s.db.InsertAlert(ctx, types.Alert{
+			ThreadID:                     thread.ID,
+			OldestMissedMessageTimestamp: firstMessageAfterFinalReply.SentAt,
+		}); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// dispatchAlerts sends a reminder for each alert that hasn't had one recently.
+func (s *Service) dispatchAlerts(ctx context.Context, ownID string) error {
+	alerts, err := s.db.ListAlerts(ctx)
+	if err != nil {
+		return fmt.Errorf("listing alerts: %w", err)
+	}
+
+	for _, alert := range alerts {
+		// If there's been no reminder, this is the zero time, which is always long enough ago.
+		if time.Since(alert.NotifiedAtTimestamp) < renotifyInterval {
+			continue
+		}
+
+		participants, err := s.db.ListThreadParticipants(ctx, alert.ThreadID)
+		if err != nil {
+			return err
+		}
+		var names []string
+		for _, participant := range participants {
+			if participant.ID != ownID {
+				names = append(names, participant.Name)
+			}
+		}
+
+		alert.NotifiedCount++
+		log.Debug().Msgf("sending reminder %d for thread %s", alert.NotifiedCount, alert.ThreadID)
+		chatURL := fmt.Sprintf("https://www.instagram.com/direct/t/%s/", alert.ThreadID)
+		if err := s.notifier.Notify(ctx, alertText(alert, names), chatURL, "Open chat"); err != nil {
+			// Not recorded as sent, so it's tried again on the next check.
+			log.Error().Msgf("sending alert for thread %s: %s", alert.ThreadID, err)
+			continue
+		}
+
+		alert.NotifiedAtTimestamp = time.Now()
+		if err := s.db.UpdateAlert(ctx, alert); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// alertText returns the text of the reminder for an alert, where names are the people waiting for a reply.
+func alertText(alert types.Alert, names []string) string {
+	oldest := alert.OldestMissedMessageTimestamp
+	return fmt.Sprintf("No reply to %s\nOldest missed message: %s (%s ago)\nReminder %d",
+		strings.Join(names, ", "), oldest.Local().Format("02 Jan 15:04"), time.Since(oldest).Round(time.Minute), alert.NotifiedCount)
+}

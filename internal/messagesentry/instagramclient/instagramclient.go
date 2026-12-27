@@ -1,5 +1,5 @@
-// Package client provides an Instagram client that saves its session between runs.
-package client
+// Package instagramclient provides an Instagram client that saves its session between runs.
+package instagramclient
 
 import (
 	"context"
@@ -17,8 +17,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/matthewCudby22896/message-sentry/v2/internal/common"
-	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
+	"github.com/matthewCudby22896/message-sentry/internal/common"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 
 	"go.mau.fi/mautrix-meta/pkg/instameow"
 	"go.mau.fi/mautrix-meta/pkg/instameow/slidetypes"

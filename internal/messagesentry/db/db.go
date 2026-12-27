@@ -11,7 +11,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3" // registers the "sqlite3" driver.
 
-	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 )
 
 //go:embed schema.sql
