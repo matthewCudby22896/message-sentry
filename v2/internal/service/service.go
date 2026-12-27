@@ -41,7 +41,7 @@ type Database interface {
 }
 
 type Notifier interface {
-	Notify(ctx context.Context, text string) error
+	Notify(ctx context.Context, text, url, urlTitle string) error
 }
 
 func NewService(client InstagramClient, db Database, notifier Notifier) *Service {

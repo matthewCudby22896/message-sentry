@@ -39,7 +39,8 @@ func (s *Service) dispatchAlerts(ctx context.Context, ownID string) error {
 
 		alert.NotifiedCount++
 		log.Debug().Msgf("sending reminder %d for thread %s", alert.NotifiedCount, alert.ThreadID)
-		if err := s.notifier.Notify(ctx, alertText(alert, names)); err != nil {
+		chatURL := fmt.Sprintf("https://www.instagram.com/direct/t/%s/", alert.ThreadID)
+		if err := s.notifier.Notify(ctx, alertText(alert, names), chatURL, "Open chat"); err != nil {
 			// Not recorded as sent, so it's tried again on the next check.
 			log.Error().Msgf("sending alert for thread %s: %s", alert.ThreadID, err)
 			continue

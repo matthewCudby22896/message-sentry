@@ -29,9 +29,15 @@ func NewClient(apiToken, userKey string) *Client {
 	return &Client{apiToken: apiToken, userKey: userKey, http: http.Client{Timeout: timeout}}
 }
 
-// Notify sends a notification containing text.
-func (c *Client) Notify(ctx context.Context, text string) error {
-	body, err := json.Marshal(map[string]string{"token": c.apiToken, "user": c.userKey, "message": text})
+// Notify sends a notification containing text, with a link to url below it, shown as urlTitle.
+func (c *Client) Notify(ctx context.Context, text, url, urlTitle string) error {
+	body, err := json.Marshal(map[string]string{
+		"token":     c.apiToken,
+		"user":      c.userKey,
+		"message":   text,
+		"url":       url,
+		"url_title": urlTitle,
+	})
 	if err != nil {
 		return fmt.Errorf("marshalling notification: %w", err)
 	}
