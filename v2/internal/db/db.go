@@ -59,7 +59,7 @@ func (db *DB) InsertMessage(ctx context.Context, msg types.Message) error {
 		INSERT INTO messages (id, thread_id, sender_id, sender_name, content, sent_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO NOTHING`,
-		msg.ID, msg.ThreadID, msg.SenderID, msg.SenderName, msg.Content, msg.SentAt.UnixMilli())
+		msg.ID, msg.ThreadID, msg.SenderID, msg.SenderName, msg.Content, msg.SentAt.Unix())
 	if err != nil {
 		return fmt.Errorf("inserting message %s: %w", msg.ID, err)
 	}
@@ -85,7 +85,7 @@ func (db *DB) ListMessages(ctx context.Context, n int) ([]types.Message, error) 
 		if err := rows.Scan(&msg.ID, &msg.ThreadID, &msg.SenderID, &msg.SenderName, &msg.Content, &sentAt); err != nil {
 			return nil, fmt.Errorf("scanning message: %w", err)
 		}
-		msg.SentAt = time.UnixMilli(sentAt)
+		msg.SentAt = time.Unix(sentAt, 0)
 		messages = append(messages, msg)
 	}
 	if err := rows.Err(); err != nil {

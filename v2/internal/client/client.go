@@ -155,7 +155,8 @@ func (c *PersistentClient) saveCurrentSession() error {
 
 // Connect listens for events, passing each one to the event handler. It blocks until ctx is
 // cancelled or the connection can't be resumed. [PersistentClient.Authenticate] must be called first.
-func (c *PersistentClient) Connect(ctx context.Context) {
+func (c *PersistentClient) Connect(ctx context.Context, f func(context.Context, types.Message) error) {
+	c.handleMsg = f
 	c.client.Connect(ctx)
 }
 

@@ -3,46 +3,108 @@ package service
 
 import (
 	"context"
-	"os"
+	"errors"
+	"fmt"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/matthewCudby22896/message-sentry/v2/internal/client"
 	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
 )
 
 type Service struct {
 	client InstagramClient
+	db     Database
+	wg     sync.WaitGroup
 }
 
 type InstagramClient interface {
-	Connect(ctx context.Context)
+	Authenticate(ctx context.Context) error
+	Connect(ctx context.Context, f func(context.Context, types.Message) error)
 	LoadMessagesSince(ctx context.Context, since time.Time) ([]types.Message, error)
 }
 
-func Start(ctx context.Context) {
-	username, password := getUserCredentials()
+type Database interface {
+	InsertThread(ctx context.Context, thread types.Thread) error
+	InsertMessage(ctx context.Context, msg types.Message) error
+	ListMessages(ctx context.Context, n int) ([]types.Message, error)
+}
 
-	client := client.NewPersistentClient(username, password)
+func NewService(client InstagramClient, db Database) *Service {
+	return &Service{client: client, db: db}
+}
 
-	err := client.Authenticate(ctx)
+func (s *Service) Start(ctx context.Context) error {
+	err := s.client.Authenticate(ctx)
 	if err != nil {
 		log.Fatal().Msg(err.Error())
 	}
+
+	if err := s.sync(ctx); err != nil {
+		return err
+	}
+
+	var connectErr error
+	s.wg.Go(func() {
+		s.client.Connect(ctx, s.onMessage)
+
+		if ctx.Err() == nil {
+			connectErr = errors.New("Connect() unexpectedly returned")
+		}
+	})
+
+	s.wg.Wait()
+
+	if connectErr != nil {
+		return connectErr
+	}
+
+	return nil
 }
 
-func (s *Service) onMessage(ctx context.Context, msg types.Message) {
+func (s *Service) onMessage(ctx context.Context, msg types.Message) error {
+	return s.saveMessage(ctx, msg)
 }
 
-func getUserCredentials() (string, string) {
-	username := os.Getenv("IG_USERNAME")
-	if username == "" {
-		log.Fatal().Msg("IG_USERNAME is not set")
+// sync fetches and saves any messages missing from the database.
+func (s *Service) sync(ctx context.Context) error {
+	since, err := s.getMostRecentMessageTS(ctx)
+	if err != nil {
+		return fmt.Errorf("getting most recent message time: %w", err)
 	}
-	password := os.Getenv("IG_PASSWORD")
-	if password == "" {
-		log.Fatal().Msg("IG_PASSWORD is not set")
+
+	// Go back an extra day, in case an earlier message failed to save.
+	messages, err := s.client.LoadMessagesSince(ctx, since.AddDate(0, 0, -1))
+	if err != nil {
+		return fmt.Errorf("loading messages: %w", err)
 	}
-	return username, password
+
+	for _, msg := range messages {
+		if err := s.saveMessage(ctx, msg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// saveMessage saves a message and the thread it belongs to.
+func (s *Service) saveMessage(ctx context.Context, msg types.Message) error {
+	if err := s.db.InsertThread(ctx, types.Thread{ID: msg.ThreadID}); err != nil {
+		return err
+	}
+	return s.db.InsertMessage(ctx, msg)
+}
+
+// getMostRecentMessageTS returns when the most recent saved message was sent, or one month ago if
+// there are no saved messages.
+func (s *Service) getMostRecentMessageTS(ctx context.Context) (time.Time, error) {
+	messages, err := s.db.ListMessages(ctx, 1)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("listing messages: %w", err)
+	}
+	if len(messages) == 0 {
+		return time.Now().AddDate(0, -1, 0), nil
+	}
+	return messages[0].SentAt, nil
 }
