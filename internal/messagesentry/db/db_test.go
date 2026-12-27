@@ -20,17 +20,17 @@ func TestGetLastUserResponseTime(t *testing.T) {
 
 	testCases := []struct {
 		name     string
-		messages []types.Message // in the order they're saved.
-		want     time.Time       // for Sam's Instagram chat.
+		messages []testMessage // in the order they're saved.
+		want     time.Time     // for Sam's Instagram chat.
 	}{
 		{
 			name:     "NoResponseReturnsZeroTime",
-			messages: []types.Message{newMessage(sam, "sam", at(0))},
+			messages: []testMessage{newMessage(sam, "sam", at(0))},
 			want:     time.Time{},
 		},
 		{
 			name: "ReplyNewerThanReaction",
-			messages: []types.Message{
+			messages: []testMessage{
 				newMessage(sam, "sam", at(0), withReaction),
 				newMessage(sam, types.OwnID, at(5)),
 			},
@@ -38,7 +38,7 @@ func TestGetLastUserResponseTime(t *testing.T) {
 		},
 		{
 			name: "ReactionNewerThanReply",
-			messages: []types.Message{
+			messages: []testMessage{
 				newMessage(sam, types.OwnID, at(0)),
 				newMessage(sam, "sam", at(5), withReaction),
 			},
@@ -46,7 +46,7 @@ func TestGetLastUserResponseTime(t *testing.T) {
 		},
 		{
 			name: "ReactionDoesNotCoverNewerMessages",
-			messages: []types.Message{
+			messages: []testMessage{
 				newMessage(sam, "sam", at(0)),
 				newMessage(sam, "sam", at(5), withReaction),
 				newMessage(sam, "sam", at(10)),
@@ -55,7 +55,7 @@ func TestGetLastUserResponseTime(t *testing.T) {
 		},
 		{
 			name: "MessagesSavedOutOfOrder",
-			messages: []types.Message{
+			messages: []testMessage{
 				newMessage(sam, types.OwnID, at(10)),
 				newMessage(sam, types.OwnID, at(0)),
 			},
@@ -63,7 +63,7 @@ func TestGetLastUserResponseTime(t *testing.T) {
 		},
 		{
 			name: "ChatIsolation",
-			messages: []types.Message{
+			messages: []testMessage{
 				newMessage(sam, "sam", at(0)),
 				newMessage(alex, types.OwnID, at(5)),
 				newMessage(alex, "alex", at(10), withReaction),
@@ -72,7 +72,7 @@ func TestGetLastUserResponseTime(t *testing.T) {
 		},
 		{
 			name: "AppIsolation",
-			messages: []types.Message{
+			messages: []testMessage{
 				newMessage(sam, "sam", at(0)),
 				newMessage(samOnWhatsApp, types.OwnID, at(5)),
 				newMessage(samOnWhatsApp, "sam", at(10), withReaction),
@@ -102,28 +102,37 @@ func openTestDB(t *testing.T) *db.DB {
 	return testDB
 }
 
-// saveMessages saves messages and the threads they belong to, giving each message a unique ID.
-func saveMessages(t *testing.T, testDB *db.DB, messages []types.Message) {
+type testMessage struct {
+	types.Message
+	reactedTo bool
+}
+
+// saveMessages saves messages, the threads they belong to and the user's reactions to them, giving
+// each message a unique ID.
+func saveMessages(t *testing.T, testDB *db.DB, messages []testMessage) {
 	t.Helper()
 	for i, msg := range messages {
 		msg.ID = strconv.Itoa(i) // a message with a repeated ID wouldn't be saved.
 		require.NoError(t, testDB.InsertThread(t.Context(), types.Thread{App: msg.App, ID: msg.ThreadID}))
-		require.NoError(t, testDB.InsertMessage(t.Context(), msg))
+		require.NoError(t, testDB.InsertMessage(t.Context(), msg.Message))
+		if msg.reactedTo {
+			require.NoError(t, testDB.MarkReactedTo(t.Context(), msg.App, msg.ID))
+		}
 	}
 }
 
-type messageOption func(*types.Message)
+type messageOption func(*testMessage)
 
-func newMessage(thread types.Thread, senderID string, sentAt time.Time, opts ...messageOption) types.Message {
-	msg := types.Message{App: thread.App, ThreadID: thread.ID, SenderID: senderID, SentAt: sentAt}
+func newMessage(thread types.Thread, senderID string, sentAt time.Time, opts ...messageOption) testMessage {
+	msg := testMessage{Message: types.Message{App: thread.App, ThreadID: thread.ID, SenderID: senderID, SentAt: sentAt}}
 	for _, opt := range opts {
 		opt(&msg)
 	}
 	return msg
 }
 
-func withReaction(msg *types.Message) {
-	msg.ReactedTo = true
+func withReaction(msg *testMessage) {
+	msg.reactedTo = true
 }
 
 // at returns the time a number of minutes after 10:00 on a fixed day.
