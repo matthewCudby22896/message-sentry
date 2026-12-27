@@ -62,7 +62,7 @@ func (c *PersistentClient) Authenticate(ctx context.Context) error {
 		return fmt.Errorf("loading session: %w", err)
 	}
 
-	// This only means it has a session cookie, the session could be expired.
+	// This only means it has a session cookie; the session could be expired.
 	if !c.client.GetCookies().IsLoggedIn() {
 		if err := c.authenticate(ctx); err != nil {
 			return fmt.Errorf("authenticating: %w", err)
@@ -93,15 +93,15 @@ func (c *PersistentClient) authenticate(ctx context.Context) error {
 		if errors.Is(err, instameow.ErrInstagramWebCookieConsentRequired) {
 			challenge, err = c.client.ContinueInstagramWebSessionAfterCookieConsent(ctx, c.username, c.password)
 			if err != nil {
-				return fmt.Errorf("continuing instagram web session after cookie consent: %w", err)
+				return fmt.Errorf("continuing Instagram web session after cookie consent: %w", err)
 			}
 		} else {
-			return fmt.Errorf("creating instagram web session: %w", err)
+			return fmt.Errorf("creating Instagram web session: %w", err)
 		}
 	}
 
 	if challenge != nil {
-		return fmt.Errorf("issued challenge: method=%q, url=%q", challenge.Method, challenge.ChallengeURL)
+		return fmt.Errorf("challenge issued by Instagram: method=%q, url=%q", challenge.Method, challenge.ChallengeURL)
 	}
 
 	if err := c.saveCurrentSession(); err != nil {
@@ -143,13 +143,13 @@ func (c *PersistentClient) loadSession() error {
 		return fmt.Errorf("unmarshalling session: %w", err)
 	}
 
-	log.Debug().Msgf("loaded session @ %q", path)
+	log.Debug().Msgf("loaded session from %q", path)
 
 	return nil
 }
 
 // saveCurrentSession saves the current session in [PersistentClient.client.Cookies] to
-// program directory.
+// the program directory.
 func (c *PersistentClient) saveCurrentSession() error {
 	data, err := json.Marshal(c.client.GetCookies())
 	if err != nil {
@@ -272,7 +272,7 @@ func (c *PersistentClient) loadChatMessagesSince(ctx context.Context, chatID str
 func defaultClientParams() instameow.ClientParams {
 	defaultHandler := func(_ context.Context, evt slidetypes.ClientEvent) error {
 		eventType := fmt.Sprintf("%T", evt)
-		log.Info().Str("event_type", eventType).Msg("Received client event")
+		log.Info().Str("event_type", eventType).Msg("received client event")
 		return nil
 	}
 

@@ -72,7 +72,7 @@ func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
 			return err
 		}
 		if !found || time.Since(firstMessageAfterFinalReply.SentAt) <= maxReplyTime {
-			// Either user is most recent reply, or a reply is not yet overdue.
+			// Either the user was the last to reply, or a reply is not yet overdue.
 			continue
 		}
 
@@ -116,7 +116,7 @@ func (s *Service) dispatchAlerts(ctx context.Context, ownID string) error {
 		chatURL := fmt.Sprintf("https://www.instagram.com/direct/t/%s/", alert.ThreadID)
 		if err := s.notifier.Notify(ctx, alertText(alert, names), chatURL, "Open chat"); err != nil {
 			// Not recorded as sent, so it's tried again on the next check.
-			log.Error().Msgf("sending alert for thread %s: %s", alert.ThreadID, err)
+			log.Error().Msgf("sending reminder for thread %s: %s", alert.ThreadID, err)
 			continue
 		}
 
