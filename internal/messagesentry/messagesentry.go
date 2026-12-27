@@ -22,9 +22,15 @@ type Service struct {
 }
 
 type ChatClient interface {
-	Authenticate(ctx context.Context) error
-	Connect(ctx context.Context, onMessage func(context.Context, types.Message) error, onReaction func(context.Context, types.Reaction) error)
-	LoadMessagesSince(ctx context.Context, since time.Time) ([]types.Message, error)
+	// Link makes sure we're signed in, and returns any old messages that came with it.
+	Link(ctx context.Context, since time.Time) ([]types.Message, []types.Reaction, error)
+
+	// CatchUp returns the messages and reactions missed while the program was off.
+	CatchUp(ctx context.Context, since time.Time) ([]types.Message, []types.Reaction, error)
+
+	// Connect passes on new messages and reactions, reconnecting if the connection drops. It blocks
+	// until ctx is cancelled or it can't reconnect, and always returns an error.
+	Connect(ctx context.Context, onMessage func(context.Context, types.Message) error, onReaction func(context.Context, types.Reaction) error) error
 }
 
 type Database interface {
@@ -50,25 +56,30 @@ func NewService(clients map[types.App]ChatClient, db Database, notifier Notifier
 }
 
 func (s *Service) Start(ctx context.Context) error {
+	// Link()
 	for app, client := range s.clients {
-		if err := client.Authenticate(ctx); err != nil {
-			return fmt.Errorf("authenticating with %s: %w", app, err)
+		if err := s.link(ctx, app, client); err != nil {
+			return fmt.Errorf("syncing %s: %w", app, err)
 		}
+	}
+
+	// CatchUp()
+	for app, client := range s.clients {
 		if err := s.sync(ctx, app, client); err != nil {
 			return fmt.Errorf("syncing %s: %w", app, err)
 		}
 	}
 
+	// Connect()
 	// If any goroutine returns an error, ctx is cancelled, which stops the others.
 	g, ctx := errgroup.WithContext(ctx)
-
 	for app, client := range s.clients {
 		g.Go(func() error {
-			client.Connect(ctx, s.handleLiveMessage, s.saveReaction)
-			if ctx.Err() != nil {
+			err := client.Connect(ctx, s.handleLiveMessage, s.saveReaction)
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 				return nil // we were asked to stop.
 			}
-			return fmt.Errorf("%s: Connect() unexpectedly returned", app)
+			return fmt.Errorf("%s: Connect() unexpectedly returned: %w", app, err)
 		})
 	}
 
@@ -77,21 +88,51 @@ func (s *Service) Start(ctx context.Context) error {
 	return g.Wait()
 }
 
-// sync fetches and saves an app's recent messages. It always goes back the full maxHistory, as the
-// user may have reacted to a message that's already saved.
-func (s *Service) sync(ctx context.Context, app types.App, client ChatClient) error {
-	log.Debug().Msgf("%s sync running", app)
-	messages, err := client.LoadMessagesSince(ctx, time.Now().Add(-maxHistory))
+func (s *Service) link(ctx context.Context, app types.App, client ChatClient) error {
+	log.Debug().Msgf("%s link running", app)
+	messages, reactions, err := client.Link(ctx, time.Now().Add(-maxHistory))
 	if err != nil {
-		return fmt.Errorf("loading messages: %w", err)
+		return fmt.Errorf("linking: %w", err)
 	}
 
+	err = s.insertMessagesAndReactions(ctx, messages, reactions)
+	if err != nil {
+		return fmt.Errorf("inserting messages & reactions: %w", err)
+	}
+
+	log.Debug().Msgf("%s linking complete", app)
+	return nil
+}
+
+func (s *Service) sync(ctx context.Context, app types.App, client ChatClient) error {
+	log.Debug().Msgf("%s sync running", app)
+	messages, reactions, err := client.CatchUp(ctx, time.Now().Add(-maxHistory))
+	if err != nil {
+		return fmt.Errorf("syncing: %w", err)
+	}
+
+	err = s.insertMessagesAndReactions(ctx, messages, reactions)
+	if err != nil {
+		return fmt.Errorf("inserting messages & reactions: %w", err)
+	}
+
+	log.Debug().Msgf("%s sync complete", app)
+	return nil
+}
+
+func (s *Service) insertMessagesAndReactions(ctx context.Context, messages []types.Message, reactions []types.Reaction) error {
 	for _, msg := range messages {
 		if err := s.saveMessage(ctx, msg); err != nil {
 			return err
 		}
 	}
-	log.Debug().Msgf("%s sync complete", app)
+
+	for _, reaction := range reactions {
+		if err := s.saveReaction(ctx, reaction); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -108,12 +149,6 @@ func (s *Service) saveMessage(ctx context.Context, msg types.Message) error {
 	}
 	if err := s.db.InsertMessage(ctx, msg); err != nil {
 		return err
-	}
-	if msg.ReactedTo {
-		// The message may have been saved before the user reacted to it.
-		if err := s.db.MarkReactedTo(ctx, msg.App, msg.ID); err != nil {
-			return err
-		}
 	}
 	return nil
 }
