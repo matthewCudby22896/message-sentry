@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,6 +109,15 @@ func (c *PersistentClient) authenticate(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// GetOwnID returns the logged-in user's ID, as used in [types.Message.SenderID].
+func (c *PersistentClient) GetOwnID() (string, error) {
+	id := c.client.GetOwnFBID()
+	if id == 0 {
+		return "", errors.New("own user ID is unknown")
+	}
+	return strconv.FormatInt(id, 10), nil
 }
 
 // getSessionPath returns the path (unique to the user) to which a session should be written to

@@ -21,6 +21,7 @@ type Service struct {
 
 type InstagramClient interface {
 	Authenticate(ctx context.Context) error
+	GetOwnID() (string, error)
 	Connect(ctx context.Context, f func(context.Context, types.Message) error)
 	LoadMessagesSince(ctx context.Context, since time.Time) ([]types.Message, error)
 }
@@ -29,6 +30,9 @@ type Database interface {
 	InsertThread(ctx context.Context, thread types.Thread) error
 	InsertMessage(ctx context.Context, msg types.Message) error
 	ListMessages(ctx context.Context, n int) ([]types.Message, error)
+	ListThreads(ctx context.Context) ([]types.Thread, error)
+	GetLastMessageFrom(ctx context.Context, threadID, senderID string) (types.Message, bool, error)
+	GetFirstMessageNotFromXAfterY(ctx context.Context, threadID, x string, y time.Time) (types.Message, bool, error)
 }
 
 func NewService(client InstagramClient, db Database) *Service {
@@ -45,14 +49,25 @@ func (s *Service) Start(ctx context.Context) error {
 		return err
 	}
 
+	ownID, err := s.client.GetOwnID()
+	if err != nil {
+		return fmt.Errorf("getting own ID: %w", err)
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	var connectErr error
 	s.wg.Go(func() {
+		defer cancel() // stops the poller too, so that Start returns.
 		s.client.Connect(ctx, s.onMessage)
 
 		if ctx.Err() == nil {
 			connectErr = errors.New("Connect() unexpectedly returned")
 		}
 	})
+
+	s.wg.Go(func() { s.pollUnanswered(ctx, ownID) })
 
 	s.wg.Wait()
 

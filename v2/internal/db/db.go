@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"errors"
 	"fmt"
 	"time"
 
@@ -92,4 +93,72 @@ func (db *DB) ListMessages(ctx context.Context, n int) ([]types.Message, error) 
 		return nil, fmt.Errorf("reading messages: %w", err)
 	}
 	return messages, nil
+}
+
+// ListThreads lists every saved thread.
+func (db *DB) ListThreads(ctx context.Context) ([]types.Thread, error) {
+	rows, err := db.conn.QueryContext(ctx, `SELECT id FROM threads`)
+	if err != nil {
+		return nil, fmt.Errorf("querying threads: %w", err)
+	}
+	defer rows.Close()
+
+	var threads []types.Thread
+	for rows.Next() {
+		var thread types.Thread
+		if err := rows.Scan(&thread.ID); err != nil {
+			return nil, fmt.Errorf("scanning thread: %w", err)
+		}
+		threads = append(threads, thread)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading threads: %w", err)
+	}
+	return threads, nil
+}
+
+// GetLastMessageFrom returns the newest message in a thread from the given sender. It returns
+// false if there isn't one.
+func (db *DB) GetLastMessageFrom(ctx context.Context, threadID, senderID string) (types.Message, bool, error) {
+	msg, found, err := db.getMessage(ctx, `
+		SELECT id, thread_id, sender_id, sender_name, content, sent_at
+		FROM messages
+		WHERE thread_id = ? AND sender_id = ?
+		ORDER BY sent_at DESC
+		LIMIT 1`, threadID, senderID)
+	if err != nil {
+		return types.Message{}, false, fmt.Errorf("getting last message from %s in thread %s: %w", senderID, threadID, err)
+	}
+	return msg, found, nil
+}
+
+// GetFirstMessageNotFromXAfterY returns the oldest message in a thread that was sent after time y by
+// anyone other than sender x. It returns false if there isn't one.
+func (db *DB) GetFirstMessageNotFromXAfterY(ctx context.Context, threadID, x string, y time.Time) (types.Message, bool, error) {
+	msg, found, err := db.getMessage(ctx, `
+		SELECT id, thread_id, sender_id, sender_name, content, sent_at
+		FROM messages
+		WHERE thread_id = ? AND sender_id != ? AND sent_at > ?
+		ORDER BY sent_at ASC
+		LIMIT 1`, threadID, x, y.Unix())
+	if err != nil {
+		return types.Message{}, false, fmt.Errorf("getting first message not from %s in thread %s: %w", x, threadID, err)
+	}
+	return msg, found, nil
+}
+
+// getMessage runs a query for a single message. It returns false if there are no results.
+func (db *DB) getMessage(ctx context.Context, query string, args ...any) (types.Message, bool, error) {
+	var msg types.Message
+	var sentAt int64
+	err := db.conn.QueryRowContext(ctx, query, args...).
+		Scan(&msg.ID, &msg.ThreadID, &msg.SenderID, &msg.SenderName, &msg.Content, &sentAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return types.Message{}, false, nil
+	}
+	if err != nil {
+		return types.Message{}, false, err
+	}
+	msg.SentAt = time.Unix(sentAt, 0)
+	return msg, true, nil
 }
