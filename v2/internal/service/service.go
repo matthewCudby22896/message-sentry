@@ -32,6 +32,8 @@ type Database interface {
 	ListThreads(ctx context.Context) ([]types.Thread, error)
 	GetLastMessageFrom(ctx context.Context, threadID, senderID string) (types.Message, bool, error)
 	GetFirstMessageNotFromXAfterY(ctx context.Context, threadID, x string, y time.Time) (types.Message, bool, error)
+	InsertAlert(ctx context.Context, alert types.Alert) error
+	DeleteAlert(ctx context.Context, threadID string) error
 }
 
 func NewService(client InstagramClient, db Database) *Service {

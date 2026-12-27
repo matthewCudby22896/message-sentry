@@ -142,6 +142,29 @@ func (db *DB) GetFirstMessageNotFromXAfterY(ctx context.Context, threadID, x str
 	return msg, found, nil
 }
 
+// InsertAlert saves an alert, doing nothing if its thread already has one. Its thread must be saved first.
+func (db *DB) InsertAlert(ctx context.Context, alert types.Alert) error {
+	notifiedAt := sql.NullInt64{Int64: alert.NotifiedAtTimestamp.Unix(), Valid: !alert.NotifiedAtTimestamp.IsZero()}
+	_, err := db.conn.ExecContext(ctx, `
+		INSERT INTO alerts (thread_id, oldest_missed_message_timestamp, notified_at_timestamp, notified_count)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT (thread_id) DO NOTHING`,
+		alert.ThreadID, alert.OldestMissedMessageTimestamp.Unix(), notifiedAt, alert.NotifiedCount)
+	if err != nil {
+		return fmt.Errorf("inserting alert for thread %s: %w", alert.ThreadID, err)
+	}
+	return nil
+}
+
+// DeleteAlert deletes a thread's alert, doing nothing if it doesn't have one.
+func (db *DB) DeleteAlert(ctx context.Context, threadID string) error {
+	_, err := db.conn.ExecContext(ctx, `DELETE FROM alerts WHERE thread_id = ?`, threadID)
+	if err != nil {
+		return fmt.Errorf("deleting alert for thread %s: %w", threadID, err)
+	}
+	return nil
+}
+
 // getMessage runs a query for a single message. It returns false if there are no results.
 func (db *DB) getMessage(ctx context.Context, query string, args ...any) (types.Message, bool, error) {
 	var msg types.Message

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+
+	"github.com/matthewCudby22896/message-sentry/v2/internal/types"
 )
 
 const (
@@ -53,18 +55,21 @@ func (s *Service) flagUnanswered(ctx context.Context, ownID string) error {
 		if err != nil {
 			return err
 		}
-		if !found {
+		if !found || time.Since(firstMessageAfterFinalReply.SentAt) <= maxReplyTime {
+			// Either user is most recent reply, or a reply is not yet overdue.
+			if err := s.db.DeleteAlert(ctx, thread.ID); err != nil {
+				return err
+			}
 			continue
-
-			// TODO: Del the corresponding alert from the `alerts` table if there is one.
 		}
 
-		if time.Since(firstMessageAfterFinalReply.SentAt) > maxReplyTime {
-			log.Info().Msgf("no reply to %s since %s", firstMessageAfterFinalReply.SenderName, firstMessageAfterFinalReply.SentAt.Local().Format("02 Jan 15:04"))
+		log.Info().Msgf("no reply to %s since %s", firstMessageAfterFinalReply.SenderName, firstMessageAfterFinalReply.SentAt.Local().Format("02 Jan 15:04"))
 
-			// TODO: Create an alert in the `alerts` table for the thread if there isn't one.
-
-			// NOTE: Another poller will watch the alerts table and handle the dispatch of  reply reminders to the user.
+		if err := s.db.InsertAlert(ctx, types.Alert{
+			ThreadID:                     thread.ID,
+			OldestMissedMessageTimestamp: firstMessageAfterFinalReply.SentAt,
+		}); err != nil {
+			return err
 		}
 	}
 

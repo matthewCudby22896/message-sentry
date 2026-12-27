@@ -17,3 +17,11 @@ type Message struct {
 	Content    string // text, or a placeholder such as "[photo]"
 	SentAt     time.Time
 }
+
+// Alert marks a thread that is overdue a reply.
+type Alert struct {
+	ThreadID                     string
+	OldestMissedMessageTimestamp time.Time
+	NotifiedAtTimestamp          time.Time // when the last reminder was sent, zero if none
+	NotifiedCount                int       // number of reminders sent
+}
