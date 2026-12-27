@@ -14,7 +14,7 @@ import (
 
 const (
 	pollInterval     = 5 * time.Second // how often to check for overdue chats
-	maxReplyTime     = 1 * time.Minute // how long before a chat is overdue
+	maxReplyTime     = 2 * time.Hour   // how long before a chat is overdue
 	renotifyInterval = time.Hour       // how long between reminders for the same chat
 )
 
