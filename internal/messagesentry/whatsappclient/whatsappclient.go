@@ -94,7 +94,8 @@ func NewClient(ctx context.Context, sessionPath string) (*Client, error) {
 
 // Link links the account if it isn't already, and returns the messages from old chats sent at or
 // after since, any new messages that arrive meanwhile, and the reactions to them. If it's already
-// linked, it returns nothing. The connection it makes closes for good if ctx is cancelled.
+// linked, it returns nothing. It returns [types.ErrAuthentication] if no QR code is scanned in time. The
+// connection it makes closes for good if ctx is cancelled.
 func (c *Client) Link(ctx context.Context, since time.Time) ([]types.Message, []types.Reaction, error) {
 	c.since = since
 	if c.wa.Store.ID != nil {
@@ -110,7 +111,7 @@ func (c *Client) Link(ctx context.Context, since time.Time) ([]types.Message, []
 	}
 	if err := showQRCodes(codes); err != nil {
 		c.wa.Disconnect()
-		return nil, nil, fmt.Errorf("linking account: %w", err)
+		return nil, nil, fmt.Errorf("%w: linking account: %w", types.ErrAuthentication, err)
 	}
 
 	c.restartQuietPeriod() // none may have arrived yet, so start the wait from now.
