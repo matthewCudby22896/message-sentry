@@ -90,6 +90,11 @@ func (w *ThreadWatcher) flagUnanswered(ctx context.Context) error {
 			if err := w.insertAlert(ctx, thread, msg); err != nil {
 				return err
 			}
+		} else {
+			// NOTE: Expected to be no-op if the alert doesn't exist.
+			if err := w.db.DeleteAlert(ctx, thread.ID); err != nil {
+				return err
+			}
 		}
 	}
 
