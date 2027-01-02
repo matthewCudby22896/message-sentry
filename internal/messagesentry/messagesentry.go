@@ -70,28 +70,24 @@ func NewService(clients map[types.App]ChatClient, db Database, notifier Notifier
 }
 
 func (s *Service) Start(ctx context.Context) error {
-	// Link()
 	for app, client := range s.clients {
 		if err := s.link(ctx, app, client); err != nil {
 			return fmt.Errorf("linking %s: %w", app, err)
 		}
 	}
 
-	// CatchUp()
 	for app, client := range s.clients {
 		if err := s.sync(ctx, app, client); err != nil {
 			return fmt.Errorf("syncing %s: %w", app, err)
 		}
 	}
 
-	// Connect()
-	// If any goroutine returns an error, ctx is cancelled, which stops the others.
 	g, ctx := errgroup.WithContext(ctx)
 	for app, client := range s.clients {
 		g.Go(func() error {
 			err := client.Connect(ctx, s.handleLiveMessage, s.saveReaction)
 			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-				return nil // we were asked to stop.
+				return nil
 			}
 			return fmt.Errorf("%s: Connect() unexpectedly returned: %w", app, err)
 		})
@@ -136,7 +132,6 @@ func (s *Service) sync(ctx context.Context, app types.App, client ChatClient) er
 	return nil
 }
 
-// insertMessagesAndReactions saves the messages first, as a reaction can only be saved if its message is.
 func (s *Service) insertMessagesAndReactions(ctx context.Context, messages []types.Message, reactions []types.Reaction) error {
 	for _, msg := range messages {
 		if err := s.saveMessage(ctx, msg); err != nil {
@@ -153,13 +148,11 @@ func (s *Service) insertMessagesAndReactions(ctx context.Context, messages []typ
 	return nil
 }
 
-// handleLiveMessage logs and saves a message received while running.
 func (s *Service) handleLiveMessage(ctx context.Context, msg types.Message) error {
 	log.Debug().Msgf("received %s message %s from %s in thread %s", msg.App, msg.ID, msg.SenderID, msg.ThreadID)
 	return s.saveMessage(ctx, msg)
 }
 
-// saveMessage saves a message and the thread it belongs to.
 func (s *Service) saveMessage(ctx context.Context, msg types.Message) error {
 	if err := s.db.InsertThread(ctx, types.Thread{App: msg.App, ID: msg.ThreadID}); err != nil {
 		return err
@@ -167,8 +160,6 @@ func (s *Service) saveMessage(ctx context.Context, msg types.Message) error {
 	return s.db.InsertMessage(ctx, msg)
 }
 
-// saveReaction marks a message as reacted to. Only the user's own reactions count as replies, so
-// it ignores everyone else's.
 func (s *Service) saveReaction(ctx context.Context, reaction types.Reaction) error {
 	if reaction.SenderID != types.OwnID {
 		return nil

@@ -98,6 +98,7 @@ func (d *AlertDispatcher) dispatchAlert(ctx context.Context, alert types.Alert) 
 	}
 
 	text := d.alertText(alert, names)
+
 	url := d.chatURL(alert.App, alert.ThreadID)
 
 	if err = d.notifer.Notify(ctx, text, url, "Open Chat"); err != nil {
