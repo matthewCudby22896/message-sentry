@@ -54,8 +54,8 @@ func NewClient(username, password string) *Client {
 	return c
 }
 
-// Link logs in if there's no saved session, or it's expired. It never returns any messages, as
-// Instagram doesn't send any when logging in.
+// Link logs in if there's no saved session, or it's expired, returning [types.ErrAuthentication] if that
+// fails. It never returns any messages, as Instagram doesn't send any when logging in.
 func (c *Client) Link(ctx context.Context, _ time.Time) ([]types.Message, []types.Reaction, error) {
 	if err := c.loadSession(); err != nil {
 		return nil, nil, fmt.Errorf("loading session: %w", err)
@@ -66,9 +66,11 @@ func (c *Client) Link(ctx context.Context, _ time.Time) ([]types.Message, []type
 		errors.Is(err, metatypes.ErrPleaseLogIn) ||
 		errors.Is(err, instameow.ErrInboxMissingViewer) { // the page loaded, but we're not logged in.
 		if err := c.logIn(ctx); err != nil {
-			return nil, nil, fmt.Errorf("logging in: %w", err)
+			return nil, nil, fmt.Errorf("%w: %w", types.ErrAuthentication, err)
 		}
-		_, _, err = c.ig.LoadIndex(ctx)
+		if _, _, err = c.ig.LoadIndex(ctx); err != nil { // the new session doesn't work.
+			return nil, nil, fmt.Errorf("%w: loading index: %w", types.ErrAuthentication, err)
+		}
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading index: %w", err)

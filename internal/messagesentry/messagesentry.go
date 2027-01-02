@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -26,7 +28,8 @@ type Service struct {
 }
 
 type ChatClient interface {
-	// Link makes sure we're signed in, and returns any old messages that came with it.
+	// Link makes sure we're signed in, and returns any old messages that came with it. It returns
+	// [types.ErrAuthentication] if signing in fails.
 	Link(ctx context.Context, since time.Time) ([]types.Message, []types.Reaction, error)
 
 	// CatchUp returns the messages and reactions missed while the program was off.
@@ -73,6 +76,15 @@ func NewService(clients map[types.App]ChatClient, db Database, notifier Notifier
 
 func (s *Service) Start(ctx context.Context) error {
 	for app, client := range s.clients {
+		failedLogins, err := getFailedLogins(app)
+		if err != nil {
+			return fmt.Errorf("linking %s: %w", app, err)
+		}
+		if failedLogins >= maxFailedLogins {
+			log.Error().Msgf("%s is disabled after %d failed logins, delete %q to enable it", app, failedLogins, failedLoginsPath(app))
+			delete(s.clients, app)
+			continue
+		}
 		if err := s.link(ctx, app, client); err != nil {
 			return fmt.Errorf("linking %s: %w", app, err)
 		}
@@ -97,7 +109,8 @@ func (s *Service) Start(ctx context.Context) error {
 
 	g.Go(func() error { return s.threadwatcher.Start(ctx) })
 
-	g.Go(func() error { return s.alertdispatcher.Start(ctx) })
+	activeApps := slices.Collect(maps.Keys(s.clients))
+	g.Go(func() error { return s.alertdispatcher.Start(ctx, activeApps) })
 
 	return g.Wait()
 }
@@ -106,6 +119,12 @@ func (s *Service) link(ctx context.Context, app types.App, client ChatClient) er
 	log.Debug().Msgf("%s link running", app)
 	messages, reactions, err := client.Link(ctx, time.Now().Add(-maxHistory))
 	if err != nil {
+		if errors.Is(err, types.ErrAuthentication) {
+			return errors.Join(err, incrementFailedLogins(app))
+		}
+		return err
+	}
+	if err := clearFailedLogins(app); err != nil {
 		return err
 	}
 

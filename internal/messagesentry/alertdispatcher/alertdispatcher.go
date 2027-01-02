@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,7 +59,9 @@ func NewAlertDispatcher(db DB, notifier Notifier, opts ...func(*Cfg)) *AlertDisp
 	}
 }
 
-func (d *AlertDispatcher) Start(ctx context.Context) error {
+// Start sends reminders for chats in the active apps until ctx is cancelled. It skips other apps, as we
+// wouldn't know if the user has replied.
+func (d *AlertDispatcher) Start(ctx context.Context, activeApps []types.App) error {
 	ticker := time.NewTicker(d.cfg.pollInterval)
 	defer ticker.Stop()
 
@@ -67,7 +70,7 @@ func (d *AlertDispatcher) Start(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := d.dispatchAlerts(ctx); err != nil {
+			if err := d.dispatchAlerts(ctx, activeApps); err != nil {
 				if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 					return nil
 				}
@@ -77,7 +80,7 @@ func (d *AlertDispatcher) Start(ctx context.Context) error {
 	}
 }
 
-func (d *AlertDispatcher) dispatchAlerts(ctx context.Context) error {
+func (d *AlertDispatcher) dispatchAlerts(ctx context.Context, activeApps []types.App) error {
 	alerts, err := d.db.ListAlerts(ctx)
 	if err != nil {
 		return err
@@ -85,7 +88,7 @@ func (d *AlertDispatcher) dispatchAlerts(ctx context.Context) error {
 	now := time.Now()
 	for _, alert := range alerts {
 		if alert.NextAlertTime.Before(now) {
-			if err := d.dispatchAlert(ctx, alert); err != nil {
+			if err := d.dispatchAlert(ctx, alert, activeApps); err != nil {
 				return err
 			}
 		}
@@ -94,10 +97,14 @@ func (d *AlertDispatcher) dispatchAlerts(ctx context.Context) error {
 	return nil
 }
 
-func (d *AlertDispatcher) dispatchAlert(ctx context.Context, alert types.Alert) error {
+func (d *AlertDispatcher) dispatchAlert(ctx context.Context, alert types.Alert, activeApps []types.App) error {
 	thread, err := d.db.GetThread(ctx, alert.ThreadID)
 	if err != nil {
 		return err
+	}
+
+	if !slices.Contains(activeApps, thread.App) {
+		return nil
 	}
 
 	names, err := d.db.ListThreadParticipants(ctx, thread.ID)

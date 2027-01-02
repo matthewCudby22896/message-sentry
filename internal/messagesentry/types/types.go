@@ -11,6 +11,9 @@ import (
 // ErrNotFound is returned when something isn't in the database.
 var ErrNotFound = errors.New("not found")
 
+// ErrAuthentication is returned when an app won't sign us in.
+var ErrAuthentication = errors.New("authentication failed")
+
 // OwnID is the sender ID of the user's own messages, whichever app they're from.
 const OwnID = "me"
 
