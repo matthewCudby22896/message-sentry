@@ -96,6 +96,11 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 	}
 
+	// Clear alerts for chats answered while the program was off, before any reminders are sent.
+	if err := s.threadwatcher.RefreshAlerts(ctx); err != nil {
+		return fmt.Errorf("refreshing alerts: %w", err)
+	}
+
 	g, ctx := errgroup.WithContext(ctx)
 	for app, client := range s.clients {
 		g.Go(func() error {

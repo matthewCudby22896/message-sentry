@@ -61,7 +61,7 @@ func (w *ThreadWatcher) Start(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := w.flagUnanswered(ctx); err != nil {
+			if err := w.RefreshAlerts(ctx); err != nil {
 				if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 					return nil
 				}
@@ -71,7 +71,9 @@ func (w *ThreadWatcher) Start(ctx context.Context) error {
 	}
 }
 
-func (w *ThreadWatcher) flagUnanswered(ctx context.Context) error {
+// RefreshAlerts adds an alert for each chat that's waited too long for a reply, and deletes the alerts of
+// all other chats.
+func (w *ThreadWatcher) RefreshAlerts(ctx context.Context) error {
 	threads, err := w.db.ListThreads(ctx)
 	if err != nil {
 		return fmt.Errorf("listing threads: %w", err)
