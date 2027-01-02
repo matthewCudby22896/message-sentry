@@ -152,7 +152,8 @@ func (c *Client) handleDelta(ctx context.Context, delta *slidetypes.Delta) error
 	return nil
 }
 
-// logIn logs in with the username and password, and saves the new session.
+// logIn logs in with the username and password, and saves the new session. If Instagram asks for an identity
+// check, the user completes it in the terminal.
 func (c *Client) logIn(ctx context.Context) error {
 	challenge, err := c.ig.CreateInstagramWebSession(ctx, c.username, c.password)
 	if errors.Is(err, instameow.ErrInstagramWebCookieConsentRequired) {
@@ -162,7 +163,12 @@ func (c *Client) logIn(ctx context.Context) error {
 		return fmt.Errorf("creating Instagram web session: %w", err)
 	}
 	if challenge != nil {
-		return fmt.Errorf("challenge issued by Instagram: method=%q, url=%q", challenge.Method, challenge.ChallengeURL)
+		if !challenge.AuthPlatform {
+			return fmt.Errorf("unsupported challenge issued by Instagram: method=%q, url=%q", challenge.Method, challenge.ChallengeURL)
+		}
+		if err := c.verifyIdentity(ctx); err != nil {
+			return fmt.Errorf("verifying identity: %w", err)
+		}
 	}
 
 	if err := c.saveCurrentSession(); err != nil {
