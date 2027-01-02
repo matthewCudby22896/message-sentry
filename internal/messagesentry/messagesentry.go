@@ -42,23 +42,12 @@ type ChatClient interface {
 }
 
 type Database interface {
+	threadwatcher.DB
+	alertdispatcher.DB
+
 	InsertThread(ctx context.Context, thread types.Thread) error
 	InsertMessage(ctx context.Context, msg types.Message) error
 	MarkReactedTo(ctx context.Context, app types.App, messageID string) error
-
-	// Alert Dispatcher:
-	GetThread(ctx context.Context, id string) (types.Thread, error)
-	ListThreadParticipants(ctx context.Context, threadID string) ([]string, error)
-	ListAlerts(ctx context.Context) ([]types.Alert, error)
-	UpdateAlert(ctx context.Context, alert types.Alert) error
-
-	// Thread Watcher:
-	ListThreads(ctx context.Context) ([]types.Thread, error)
-	GetMostRecentUserThreadMessageTime(ctx context.Context, threadID, userID string) (time.Time, error)
-	GetMostRecentUserThreadReactedToMessageTime(ctx context.Context, threadID string) (time.Time, error)
-	GetFirstMessageTimeNotFromUserAfterT(ctx context.Context, threadID, userID string, t time.Time) (time.Time, error)
-	InsertAlert(ctx context.Context, alert types.Alert) error
-	DeleteAlert(ctx context.Context, threadID string) error
 }
 
 type Notifier interface {

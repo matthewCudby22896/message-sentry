@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS messages (
     FOREIGN KEY (thread_id) REFERENCES threads (id)
 ) STRICT;
 
+CREATE INDEX IF NOT EXISTS messages_by_thread ON messages (thread_id, sent_at);
+
 CREATE TABLE IF NOT EXISTS alerts (
     thread_id                TEXT    NOT NULL PRIMARY KEY,
     missed_message_timestamp INTEGER NOT NULL,  -- Unix seconds, when the oldest unanswered message was sent

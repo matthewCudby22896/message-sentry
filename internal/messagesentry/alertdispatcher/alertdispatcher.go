@@ -32,7 +32,7 @@ func defaultCfg() *Cfg {
 
 type DB interface {
 	GetThread(ctx context.Context, id string) (types.Thread, error)
-	ListThreadParticipants(ctx context.Context, threadID string) ([]string, error)
+	ListThreadParticipants(ctx context.Context, threadID, userID string) ([]string, error)
 	ListAlerts(ctx context.Context) ([]types.Alert, error)
 	UpdateAlert(ctx context.Context, alert types.Alert) error
 }
@@ -107,7 +107,7 @@ func (d *AlertDispatcher) dispatchAlert(ctx context.Context, alert types.Alert, 
 		return nil
 	}
 
-	names, err := d.db.ListThreadParticipants(ctx, thread.ID)
+	names, err := d.db.ListThreadParticipants(ctx, thread.ID, types.OwnID)
 	if err != nil {
 		return err
 	}

@@ -26,6 +26,8 @@ CREATE TABLE messages (
     FOREIGN KEY (thread_id) REFERENCES threads (id)
 ) STRICT;
 
+CREATE INDEX messages_by_thread ON messages (thread_id, sent_at);
+
 CREATE TABLE alerts (
     thread_id                TEXT    NOT NULL PRIMARY KEY,
     missed_message_timestamp INTEGER NOT NULL,  -- Unix seconds, when the oldest unanswered message was sent

@@ -123,15 +123,15 @@ func (db *DB) ListThreads(ctx context.Context) ([]types.Thread, error) {
 	return threads, nil
 }
 
-// ListThreadParticipants lists the names of everyone except the user who has sent a saved message in a
+// ListThreadParticipants lists the names of everyone except a user who has sent a saved message in a
 // thread, in order. If someone's name has changed, it returns their latest one.
-func (db *DB) ListThreadParticipants(ctx context.Context, threadID string) ([]string, error) {
+func (db *DB) ListThreadParticipants(ctx context.Context, threadID, userID string) ([]string, error) {
 	rows, err := db.conn.QueryContext(ctx, `
 		SELECT sender_name, MAX(sent_at) -- SQLite takes the name from the row with the MAX.
 		FROM messages
 		WHERE thread_id = ? AND sender_id != ?
 		GROUP BY sender_id
-		ORDER BY sender_name`, threadID, types.OwnID)
+		ORDER BY sender_name`, threadID, userID)
 	if err != nil {
 		return nil, fmt.Errorf("querying participants of thread %s: %w", threadID, err)
 	}
