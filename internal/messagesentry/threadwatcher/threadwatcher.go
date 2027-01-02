@@ -17,9 +17,9 @@ const (
 
 type DB interface {
 	ListThreads(ctx context.Context) ([]types.Thread, error)
-	GetMostRecentUserThreadMessage(ctx context.Context, threadID, userID string) (types.Message, error)
-	GetMostRecentUserThreadReactedToMessage(ctx context.Context, threadID, userID string) (types.Message, error)
-	GetFirstMessageNotFromUserAfterT(ctx context.Context, threadID, userID string, t time.Time) (types.Message, error)
+	GetMostRecentUserThreadMessageTime(ctx context.Context, threadID, userID string) (time.Time, error)
+	GetMostRecentUserThreadReactedToMessageTime(ctx context.Context, threadID string) (time.Time, error)
+	GetFirstMessageTimeNotFromUserAfterT(ctx context.Context, threadID, userID string, t time.Time) (time.Time, error)
 	InsertAlert(ctx context.Context, alert types.Alert) error
 	DeleteAlert(ctx context.Context, threadID string) error
 }
@@ -83,17 +83,16 @@ func (w *ThreadWatcher) flagUnanswered(ctx context.Context) error {
 			return err
 		}
 
-		msg, found, err := w.getOldestNonUserMessageAfterT(ctx, thread.ID, responseTime)
+		missedTime, found, err := w.getOldestNonUserMessageTimeAfterT(ctx, thread.ID, responseTime)
 		if err != nil {
 			return err
 		}
 
-		if found && time.Since(msg.SentAt) > w.cfg.threshold {
-			if err := w.insertAlert(ctx, thread, msg); err != nil {
+		if found && time.Since(missedTime) > w.cfg.threshold {
+			if err := w.insertAlert(ctx, thread.ID, missedTime); err != nil {
 				return err
 			}
 		} else {
-			// NOTE: Expected to be no-op if the alert doesn't exist.
 			if err := w.db.DeleteAlert(ctx, thread.ID); err != nil {
 				return err
 			}
@@ -103,36 +102,36 @@ func (w *ThreadWatcher) flagUnanswered(ctx context.Context) error {
 	return nil
 }
 
-func (w *ThreadWatcher) getOldestNonUserMessageAfterT(ctx context.Context, threadID string, t time.Time) (types.Message, bool, error) {
-	msg, err := w.db.GetFirstMessageNotFromUserAfterT(ctx, threadID, types.OwnID, t)
+func (w *ThreadWatcher) getOldestNonUserMessageTimeAfterT(ctx context.Context, threadID string, t time.Time) (time.Time, bool, error) {
+	sentAt, err := w.db.GetFirstMessageTimeNotFromUserAfterT(ctx, threadID, types.OwnID, t)
 	if err != nil {
 		if errors.Is(err, types.ErrNotFound) {
-			return types.Message{}, false, nil
+			return time.Time{}, false, nil
 		}
-		return types.Message{}, false, err
+		return time.Time{}, false, err
 	}
 
-	return msg, true, nil
+	return sentAt, true, nil
 }
 
 func (w *ThreadWatcher) getLastResponseTime(ctx context.Context, threadID string) (time.Time, error) {
-	lastResponse, err := w.db.GetMostRecentUserThreadMessage(ctx, threadID, types.OwnID)
+	lastResponse, err := w.db.GetMostRecentUserThreadMessageTime(ctx, threadID, types.OwnID)
 	if err != nil && !errors.Is(err, types.ErrNotFound) {
 		return time.Time{}, err
 	}
 
-	lastReactedTo, err := w.db.GetMostRecentUserThreadReactedToMessage(ctx, threadID, types.OwnID)
+	lastReactedTo, err := w.db.GetMostRecentUserThreadReactedToMessageTime(ctx, threadID)
 	if err != nil && !errors.Is(err, types.ErrNotFound) {
 		return time.Time{}, err
 	}
-	return time.Unix(max(lastResponse.SentAt.Unix(), lastReactedTo.SentAt.Unix()), 0), nil
+	return time.Unix(max(lastResponse.Unix(), lastReactedTo.Unix()), 0), nil
 }
 
-func (w *ThreadWatcher) insertAlert(ctx context.Context, thread types.Thread, msg types.Message) error {
+func (w *ThreadWatcher) insertAlert(ctx context.Context, threadID string, missedTime time.Time) error {
 	alert := types.Alert{
-		App:               thread.App,
-		ThreadID:          thread.ID,
-		MissedMessageTime: msg.SentAt,
+		ThreadID:          threadID,
+		MissedMessageTime: missedTime,
+		NextAlertTime:     time.Now(),
 	}
 	return w.db.InsertAlert(ctx, alert)
 }

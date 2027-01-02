@@ -11,14 +11,16 @@ import (
 )
 
 func toMessage(msg *slidetypes.Message, threadID string, ownID int64) types.Message {
+	thread := types.NewThread(types.Instagram, threadID)
 	return types.Message{
-		App:        types.Instagram,
-		ID:         msg.ID,
-		ThreadID:   threadID,
-		SenderID:   toSenderID(msg.SenderFBID, ownID),
-		SenderName: cmp.Or(ptr.Val(msg.Sender).Name, "unknown"),
-		Content:    cmp.Or(msg.TextBody, "["+msg.ContentType+"]"),
-		SentAt:     msg.TimestampMS.Time,
+		App:         thread.App,
+		ID:          msg.ID,
+		ThreadID:    thread.ID,
+		AppThreadID: thread.AppThreadID,
+		SenderID:    toSenderID(msg.SenderFBID, ownID),
+		SenderName:  cmp.Or(ptr.Val(msg.Sender).Name, "unknown"),
+		Content:     cmp.Or(msg.TextBody, "["+msg.ContentType+"]"),
+		SentAt:      msg.TimestampMS.Time,
 	}
 }
 

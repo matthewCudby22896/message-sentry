@@ -43,14 +43,16 @@ type Database interface {
 	MarkReactedTo(ctx context.Context, app types.App, messageID string) error
 
 	// Alert Dispatcher:
+	GetThread(ctx context.Context, id string) (types.Thread, error)
 	ListThreadParticipants(ctx context.Context, threadID string) ([]string, error)
 	ListAlerts(ctx context.Context) ([]types.Alert, error)
 	UpdateAlert(ctx context.Context, alert types.Alert) error
 
 	// Thread Watcher:
 	ListThreads(ctx context.Context) ([]types.Thread, error)
-	GetMostRecentUserThreadMessage(ctx context.Context, threadID, userID string) (types.Message, error)
-	GetFirstMessageNotFromUserAfterT(ctx context.Context, threadID, userID string, t time.Time) (types.Message, error)
+	GetMostRecentUserThreadMessageTime(ctx context.Context, threadID, userID string) (time.Time, error)
+	GetMostRecentUserThreadReactedToMessageTime(ctx context.Context, threadID string) (time.Time, error)
+	GetFirstMessageTimeNotFromUserAfterT(ctx context.Context, threadID, userID string, t time.Time) (time.Time, error)
 	InsertAlert(ctx context.Context, alert types.Alert) error
 	DeleteAlert(ctx context.Context, threadID string) error
 }
@@ -149,12 +151,13 @@ func (s *Service) insertMessagesAndReactions(ctx context.Context, messages []typ
 }
 
 func (s *Service) handleLiveMessage(ctx context.Context, msg types.Message) error {
-	log.Debug().Msgf("received %s message %s from %s in thread %s", msg.App, msg.ID, msg.SenderID, msg.ThreadID)
+	log.Debug().Msgf("received %s message %s from %s in thread %s", msg.App, msg.ID, msg.SenderID, msg.AppThreadID)
 	return s.saveMessage(ctx, msg)
 }
 
 func (s *Service) saveMessage(ctx context.Context, msg types.Message) error {
-	if err := s.db.InsertThread(ctx, types.Thread{App: msg.App, ID: msg.ThreadID}); err != nil {
+	thread := types.NewThread(msg.App, msg.AppThreadID)
+	if err := s.db.InsertThread(ctx, thread); err != nil {
 		return err
 	}
 	return s.db.InsertMessage(ctx, msg)

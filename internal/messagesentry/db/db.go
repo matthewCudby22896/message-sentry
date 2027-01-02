@@ -43,9 +43,9 @@ func (db *DB) Close() error {
 // InsertThread saves a thread, doing nothing if it's already saved.
 func (db *DB) InsertThread(ctx context.Context, thread types.Thread) error {
 	_, err := db.conn.ExecContext(ctx, `
-		INSERT INTO threads (app, id)
-		VALUES (?, ?)
-		ON CONFLICT (app, id) DO NOTHING`, thread.App, thread.ID)
+		INSERT INTO threads (id, app, app_thread_id)
+		VALUES (?, ?, ?)
+		ON CONFLICT (id) DO NOTHING`, thread.ID, thread.App, thread.AppThreadID)
 	if err != nil {
 		return fmt.Errorf("inserting thread %s: %w", thread.ID, err)
 	}
@@ -85,9 +85,25 @@ func (db *DB) MarkReactedTo(ctx context.Context, app types.App, messageID string
 	return nil
 }
 
+// GetThread returns a thread. It returns [types.ErrNotFound] if it isn't saved.
+func (db *DB) GetThread(ctx context.Context, id string) (types.Thread, error) {
+	var thread types.Thread
+	err := db.conn.QueryRowContext(ctx, `
+		SELECT id, app, app_thread_id
+		FROM threads
+		WHERE id = ?`, id).Scan(&thread.ID, &thread.App, &thread.AppThreadID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = types.ErrNotFound
+	}
+	if err != nil {
+		return types.Thread{}, fmt.Errorf("getting thread %s: %w", id, err)
+	}
+	return thread, nil
+}
+
 // ListThreads lists every saved thread.
 func (db *DB) ListThreads(ctx context.Context) ([]types.Thread, error) {
-	rows, err := db.conn.QueryContext(ctx, `SELECT app, id FROM threads`)
+	rows, err := db.conn.QueryContext(ctx, `SELECT id, app, app_thread_id FROM threads`)
 	if err != nil {
 		return nil, fmt.Errorf("querying threads: %w", err)
 	}
@@ -96,7 +112,7 @@ func (db *DB) ListThreads(ctx context.Context) ([]types.Thread, error) {
 	var threads []types.Thread
 	for rows.Next() {
 		var thread types.Thread
-		if err := rows.Scan(&thread.App, &thread.ID); err != nil {
+		if err := rows.Scan(&thread.ID, &thread.App, &thread.AppThreadID); err != nil {
 			return nil, fmt.Errorf("scanning thread: %w", err)
 		}
 		threads = append(threads, thread)
@@ -107,100 +123,109 @@ func (db *DB) ListThreads(ctx context.Context) ([]types.Thread, error) {
 	return threads, nil
 }
 
-// ListThreadParticipants lists everyone who has sent a saved message in a thread, ordered by name.
-// If someone's name has changed, it returns their latest one.
-func (db *DB) ListThreadParticipants(ctx context.Context, thread types.Thread) ([]types.Participant, error) {
+// ListThreadParticipants lists the names of everyone except the user who has sent a saved message in a
+// thread, in order. If someone's name has changed, it returns their latest one.
+func (db *DB) ListThreadParticipants(ctx context.Context, threadID string) ([]string, error) {
 	rows, err := db.conn.QueryContext(ctx, `
-		SELECT sender_id, sender_name, MAX(sent_at) -- SQLite takes the name from the row with the MAX.
+		SELECT sender_name, MAX(sent_at) -- SQLite takes the name from the row with the MAX.
 		FROM messages
-		WHERE app = ? AND thread_id = ?
+		WHERE thread_id = ? AND sender_id != ?
 		GROUP BY sender_id
-		ORDER BY sender_name`, thread.App, thread.ID)
+		ORDER BY sender_name`, threadID, types.OwnID)
 	if err != nil {
-		return nil, fmt.Errorf("querying participants of thread %s: %w", thread.ID, err)
+		return nil, fmt.Errorf("querying participants of thread %s: %w", threadID, err)
 	}
 	defer rows.Close()
 
-	var participants []types.Participant
+	var names []string
 	for rows.Next() {
-		var participant types.Participant
+		var name string
 		var lastSentAt int64
-		if err := rows.Scan(&participant.ID, &participant.Name, &lastSentAt); err != nil {
-			return nil, fmt.Errorf("scanning participant of thread %s: %w", thread.ID, err)
+		if err := rows.Scan(&name, &lastSentAt); err != nil {
+			return nil, fmt.Errorf("scanning participant of thread %s: %w", threadID, err)
 		}
-		participants = append(participants, participant)
+		names = append(names, name)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("reading participants of thread %s: %w", thread.ID, err)
+		return nil, fmt.Errorf("reading participants of thread %s: %w", threadID, err)
 	}
-	return participants, nil
+	return names, nil
 }
 
-// GetLastUserResponseTime returns when the newest message that the user sent or reacted to in a thread
-// was sent. For a reaction, that's when the message was sent, not when they reacted. It returns the
-// zero time if they haven't responded.
-func (db *DB) GetMostRecentMessage(ctx context.Context, thread types.Thread) (time.Time, error) {
-	var sentAt sql.NullInt64 // NULL if there are no matching messages.
-	err := db.conn.QueryRowContext(ctx, `
-		SELECT MAX(sent_at)
+// GetMostRecentUserThreadMessageTime returns when a user's newest message in a thread was sent. It returns
+// [types.ErrNotFound] if there isn't one.
+func (db *DB) GetMostRecentUserThreadMessageTime(ctx context.Context, threadID, userID string) (time.Time, error) {
+	sentAt, err := db.getMessageTime(ctx, `
+		SELECT sent_at
 		FROM messages
-		WHERE app = ? AND thread_id = ? AND (sender_id = ? OR reacted_to = 1)`,
-		thread.App, thread.ID, types.OwnID).Scan(&sentAt)
+		WHERE thread_id = ? AND sender_id = ?
+		ORDER BY sent_at DESC
+		LIMIT 1`, threadID, userID)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("getting last user response time in thread %s: %w", thread.ID, err)
+		return time.Time{}, fmt.Errorf("getting time of newest message from %s in thread %s: %w", userID, threadID, err)
 	}
-	if !sentAt.Valid {
-		return time.Time{}, nil
-	}
-	return time.Unix(sentAt.Int64, 0), nil
+	return sentAt, nil
 }
 
-// GetFirstMessageNotFromXAfterY returns the oldest message in a thread that was sent after time y by
-// anyone other than sender x. It returns false if there isn't one.
-func (db *DB) GetFirstMessageNotFromXAfterY(ctx context.Context, thread types.Thread, x string, y time.Time) (types.Message, bool, error) {
-	msg, found, err := db.getMessage(ctx, `
-		SELECT app, id, thread_id, sender_id, sender_name, content, sent_at
+// GetMostRecentUserThreadReactedToMessageTime returns when the newest message in a thread that the user has
+// reacted to was sent, not when they reacted. It returns [types.ErrNotFound] if there isn't one.
+func (db *DB) GetMostRecentUserThreadReactedToMessageTime(ctx context.Context, threadID string) (time.Time, error) {
+	sentAt, err := db.getMessageTime(ctx, `
+		SELECT sent_at
 		FROM messages
-		WHERE app = ? AND thread_id = ? AND sender_id != ? AND sent_at > ?
+		WHERE thread_id = ? AND reacted_to = 1
+		ORDER BY sent_at DESC
+		LIMIT 1`, threadID)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("getting time of newest message reacted to in thread %s: %w", threadID, err)
+	}
+	return sentAt, nil
+}
+
+// GetFirstMessageTimeNotFromUserAfterT returns when the oldest message in a thread from after t, by anyone
+// other than a user, was sent. It returns [types.ErrNotFound] if there isn't one.
+func (db *DB) GetFirstMessageTimeNotFromUserAfterT(ctx context.Context, threadID, userID string, t time.Time) (time.Time, error) {
+	sentAt, err := db.getMessageTime(ctx, `
+		SELECT sent_at
+		FROM messages
+		WHERE thread_id = ? AND sender_id != ? AND sent_at > ?
 		ORDER BY sent_at ASC
-		LIMIT 1`, thread.App, thread.ID, x, y.Unix())
+		LIMIT 1`, threadID, userID, t.Unix())
 	if err != nil {
-		return types.Message{}, false, fmt.Errorf("getting first message not from %s in thread %s: %w", x, thread.ID, err)
+		return time.Time{}, fmt.Errorf("getting time of first message not from %s in thread %s: %w", userID, threadID, err)
 	}
-	return msg, found, nil
+	return sentAt, nil
 }
 
-// InsertAlert saves an alert, doing nothing if its thread already has one. Its thread must be saved first.
+// InsertAlert saves a new alert, which has had no reminders, doing nothing if its thread already has
+// one. Its thread must be saved first.
 func (db *DB) InsertAlert(ctx context.Context, alert types.Alert) error {
-	notifiedAt := sql.NullInt64{Int64: alert.NotifiedAtTimestamp.Unix(), Valid: !alert.NotifiedAtTimestamp.IsZero()}
 	_, err := db.conn.ExecContext(ctx, `
-		INSERT INTO alerts (app, thread_id, oldest_missed_message_timestamp, notified_at_timestamp, notified_count)
-		VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (app, thread_id) DO NOTHING`,
-		alert.App, alert.ThreadID, alert.OldestMissedMessageTimestamp.Unix(), notifiedAt, alert.NotifiedCount)
+		INSERT INTO alerts (thread_id, missed_message_timestamp, next_reminder_timestamp)
+		VALUES (?, ?, ?)
+		ON CONFLICT (thread_id) DO NOTHING`,
+		alert.ThreadID, alert.MissedMessageTime.Unix(), alert.NextAlertTime.Unix())
 	if err != nil {
 		return fmt.Errorf("inserting alert for thread %s: %w", alert.ThreadID, err)
 	}
 	return nil
 }
 
-// DeleteAnsweredAlert deletes a thread's alert if its oldest missed message was sent at or before
-// repliedAt, doing nothing otherwise.
-func (db *DB) DeleteAnsweredAlert(ctx context.Context, thread types.Thread, repliedAt time.Time) error {
+// DeleteAlert deletes a thread's alert, doing nothing if it doesn't have one.
+func (db *DB) DeleteAlert(ctx context.Context, threadID string) error {
 	_, err := db.conn.ExecContext(ctx, `
 		DELETE FROM alerts
-		WHERE app = ? AND thread_id = ? AND oldest_missed_message_timestamp <= ?`,
-		thread.App, thread.ID, repliedAt.Unix())
+		WHERE thread_id = ?`, threadID)
 	if err != nil {
-		return fmt.Errorf("deleting answered alert for thread %s: %w", thread.ID, err)
+		return fmt.Errorf("deleting alert for thread %s: %w", threadID, err)
 	}
 	return nil
 }
 
-// ListAlerts lists every alert.
+// ListAlerts lists every alert. If one has had no reminders, its last reminder time is zero.
 func (db *DB) ListAlerts(ctx context.Context) ([]types.Alert, error) {
 	rows, err := db.conn.QueryContext(ctx, `
-		SELECT app, thread_id, oldest_missed_message_timestamp, notified_at_timestamp, notified_count
+		SELECT thread_id, missed_message_timestamp, last_reminder_timestamp, next_reminder_timestamp, notified_count
 		FROM alerts`)
 	if err != nil {
 		return nil, fmt.Errorf("querying alerts: %w", err)
@@ -210,14 +235,15 @@ func (db *DB) ListAlerts(ctx context.Context) ([]types.Alert, error) {
 	var alerts []types.Alert
 	for rows.Next() {
 		var alert types.Alert
-		var oldest int64
-		var notifiedAt sql.NullInt64
-		if err := rows.Scan(&alert.App, &alert.ThreadID, &oldest, &notifiedAt, &alert.NotifiedCount); err != nil {
+		var missed, next int64
+		var last sql.NullInt64
+		if err := rows.Scan(&alert.ThreadID, &missed, &last, &next, &alert.NotifiedCount); err != nil {
 			return nil, fmt.Errorf("scanning alert: %w", err)
 		}
-		alert.OldestMissedMessageTimestamp = time.Unix(oldest, 0)
-		if notifiedAt.Valid {
-			alert.NotifiedAtTimestamp = time.Unix(notifiedAt.Int64, 0)
+		alert.MissedMessageTime = time.Unix(missed, 0)
+		alert.NextAlertTime = time.Unix(next, 0)
+		if last.Valid {
+			alert.LastAlertTime = time.Unix(last.Int64, 0)
 		}
 		alerts = append(alerts, alert)
 	}
@@ -227,32 +253,30 @@ func (db *DB) ListAlerts(ctx context.Context) ([]types.Alert, error) {
 	return alerts, nil
 }
 
-// UpdateAlert saves an alert's reminder time and count, doing nothing if the alert no longer exists.
+// UpdateAlert saves an alert's reminder times and count after a reminder is sent, doing nothing if the
+// alert no longer exists.
 func (db *DB) UpdateAlert(ctx context.Context, alert types.Alert) error {
-	notifiedAt := sql.NullInt64{Int64: alert.NotifiedAtTimestamp.Unix(), Valid: !alert.NotifiedAtTimestamp.IsZero()}
 	_, err := db.conn.ExecContext(ctx, `
 		UPDATE alerts
-		SET notified_at_timestamp = ?, notified_count = ?
-		WHERE app = ? AND thread_id = ?`,
-		notifiedAt, alert.NotifiedCount, alert.App, alert.ThreadID)
+		SET last_reminder_timestamp = ?, next_reminder_timestamp = ?, notified_count = ?
+		WHERE thread_id = ?`,
+		alert.LastAlertTime.Unix(), alert.NextAlertTime.Unix(), alert.NotifiedCount, alert.ThreadID)
 	if err != nil {
 		return fmt.Errorf("updating alert for thread %s: %w", alert.ThreadID, err)
 	}
 	return nil
 }
 
-// getMessage runs a query for a single message. It returns false if there are no results.
-func (db *DB) getMessage(ctx context.Context, query string, args ...any) (types.Message, bool, error) {
-	var msg types.Message
+// getMessageTime runs a query for when a single message was sent. It returns [types.ErrNotFound] if there
+// are no results.
+func (db *DB) getMessageTime(ctx context.Context, query string, args ...any) (time.Time, error) {
 	var sentAt int64
-	err := db.conn.QueryRowContext(ctx, query, args...).
-		Scan(&msg.App, &msg.ID, &msg.ThreadID, &msg.SenderID, &msg.SenderName, &msg.Content, &sentAt)
+	err := db.conn.QueryRowContext(ctx, query, args...).Scan(&sentAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return types.Message{}, false, nil
+		return time.Time{}, types.ErrNotFound
 	}
 	if err != nil {
-		return types.Message{}, false, err
+		return time.Time{}, err
 	}
-	msg.SentAt = time.Unix(sentAt, 0)
-	return msg, true, nil
+	return time.Unix(sentAt, 0), nil
 }

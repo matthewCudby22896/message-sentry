@@ -22,12 +22,14 @@ func (c *Client) toMessage(ctx context.Context, info watypes.MessageInfo, conten
 		return types.Message{}, err
 	}
 
+	thread := types.NewThread(types.WhatsApp, threadID.String())
 	msg := types.Message{
-		App:      types.WhatsApp,
-		ID:       info.ID,
-		ThreadID: threadID.String(),
-		Content:  content,
-		SentAt:   info.Timestamp,
+		App:         thread.App,
+		ID:          info.ID,
+		ThreadID:    thread.ID,
+		AppThreadID: thread.AppThreadID,
+		Content:     content,
+		SentAt:      info.Timestamp,
 	}
 	if info.IsFromMe {
 		msg.SenderID, msg.SenderName = types.OwnID, cmp.Or(info.PushName, "me")
@@ -37,7 +39,7 @@ func (c *Client) toMessage(ctx context.Context, info watypes.MessageInfo, conten
 	if err != nil {
 		return types.Message{}, fmt.Errorf("getting contact: %w", err)
 	}
-	msg.SenderID = msg.ThreadID
+	msg.SenderID = msg.AppThreadID
 	msg.SenderName = cmp.Or(contact.FullName, info.PushName, contact.PushName, contact.BusinessName, chatName, threadID.User)
 	return msg, nil
 }
@@ -67,7 +69,7 @@ func toMessageID(event *events.Message) string {
 	return event.Info.ID
 }
 
-// toThreadID returns the ID to save a one-to-one chat under. The same person can appear under a phone
+// toThreadID returns WhatsApp's own ID for a one-to-one chat. The same person can appear under a phone
 // number or a hidden ID, so it uses the number if it's known.
 func (c *Client) toThreadID(ctx context.Context, chat watypes.JID) (watypes.JID, error) {
 	chat = chat.ToNonAD()

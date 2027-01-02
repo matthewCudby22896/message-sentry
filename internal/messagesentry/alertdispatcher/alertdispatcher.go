@@ -30,6 +30,7 @@ func defaultCfg() *Cfg {
 }
 
 type DB interface {
+	GetThread(ctx context.Context, id string) (types.Thread, error)
 	ListThreadParticipants(ctx context.Context, threadID string) ([]string, error)
 	ListAlerts(ctx context.Context) ([]types.Alert, error)
 	UpdateAlert(ctx context.Context, alert types.Alert) error
@@ -94,17 +95,22 @@ func (d *AlertDispatcher) dispatchAlerts(ctx context.Context) error {
 }
 
 func (d *AlertDispatcher) dispatchAlert(ctx context.Context, alert types.Alert) error {
-	names, err := d.db.ListThreadParticipants(ctx, alert.ThreadID)
+	thread, err := d.db.GetThread(ctx, alert.ThreadID)
 	if err != nil {
 		return err
 	}
 
-	text := d.alertText(alert, names)
+	names, err := d.db.ListThreadParticipants(ctx, thread.ID)
+	if err != nil {
+		return err
+	}
 
-	url := d.chatURL(alert.App, alert.ThreadID)
+	text := d.alertText(alert, thread, names)
+
+	url := d.chatURL(thread)
 
 	if err = d.notifer.Notify(ctx, text, url, "Open Chat"); err != nil {
-		log.Error().Msgf("sending reminder for thread %s: %s", alert.ThreadID, err)
+		log.Error().Msgf("sending reminder for %s thread %s: %s", thread.App, thread.AppThreadID, err)
 		return nil
 	}
 
@@ -116,17 +122,17 @@ func (d *AlertDispatcher) dispatchAlert(ctx context.Context, alert types.Alert) 
 	return d.db.UpdateAlert(ctx, alert)
 }
 
-func (d *AlertDispatcher) alertText(alert types.Alert, names []string) string {
+func (d *AlertDispatcher) alertText(alert types.Alert, thread types.Thread, names []string) string {
 	oldest := alert.MissedMessageTime
-	return fmt.Sprintf("No reply to %s on %s\nOldest missed message: %s (%s ago)\nReminder %d", strings.Join(names, ", "), alert.App, oldest.Local().Format("02 Jan 15:04"), time.Since(oldest).Round(time.Minute), alert.NotifiedCount+1)
+	return fmt.Sprintf("No reply to %s on %s\nOldest missed message: %s (%s ago)\nReminder %d", strings.Join(names, ", "), thread.App, oldest.Local().Format("02 Jan 15:04"), time.Since(oldest).Round(time.Minute), alert.NotifiedCount+1)
 }
 
-func (d *AlertDispatcher) chatURL(app types.App, threadID string) string {
-	switch app {
+func (d *AlertDispatcher) chatURL(thread types.Thread) string {
+	switch thread.App {
 	case types.Instagram:
-		return fmt.Sprintf("https://www.instagram.com/direct/t/%s/", threadID)
+		return fmt.Sprintf("https://www.instagram.com/direct/t/%s/", thread.AppThreadID)
 	case types.WhatsApp:
-		number, found := strings.CutSuffix(threadID, "@s.whatsapp.net")
+		number, found := strings.CutSuffix(thread.AppThreadID, "@s.whatsapp.net")
 		if !found {
 			return "whatsapp://" // no number available, so this only opens the app.
 		}
