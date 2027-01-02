@@ -29,15 +29,19 @@ func NewClient(apiToken, userKey string) *Client {
 	return &Client{apiToken: apiToken, userKey: userKey, http: http.Client{Timeout: timeout}}
 }
 
-// Notify sends a notification containing text, with a link to url below it, shown as urlTitle.
+// Notify sends a notification containing text, with a link to url below it, shown as urlTitle. There's no
+// link if url is empty.
 func (c *Client) Notify(ctx context.Context, text, url, urlTitle string) error {
-	body, err := json.Marshal(map[string]string{
-		"token":     c.apiToken,
-		"user":      c.userKey,
-		"message":   text,
-		"url":       url,
-		"url_title": urlTitle,
-	})
+	fields := map[string]string{
+		"token":   c.apiToken,
+		"user":    c.userKey,
+		"message": text,
+	}
+	if url != "" {
+		fields["url"] = url
+		fields["url_title"] = urlTitle
+	}
+	body, err := json.Marshal(fields)
 	if err != nil {
 		return fmt.Errorf("marshalling notification: %w", err)
 	}

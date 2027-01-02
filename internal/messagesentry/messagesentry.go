@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/alertdispatcher"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/disabledappalerter"
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/threadwatcher"
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 )
@@ -75,6 +76,9 @@ func NewService(clients map[types.App]ChatClient, db Database, notifier Notifier
 }
 
 func (s *Service) Start(ctx context.Context) error {
+	g, ctx := errgroup.WithContext(ctx)
+
+	// Link.
 	for app, client := range s.clients {
 		failedLogins, err := getFailedLogins(app)
 		if err != nil {
@@ -83,6 +87,7 @@ func (s *Service) Start(ctx context.Context) error {
 		if failedLogins >= maxFailedLogins {
 			log.Error().Msgf("%s is disabled after %d failed logins, delete %q to enable it", app, failedLogins, failedLoginsPath(app))
 			delete(s.clients, app)
+			g.Go(func() error { return disabledappalerter.NewDisabledAppAlerter(app, s.notifier).Start(ctx) })
 			continue
 		}
 		if err := s.link(ctx, app, client); err != nil {
@@ -90,6 +95,7 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 	}
 
+	// Sync.
 	for app, client := range s.clients {
 		if err := s.sync(ctx, app, client); err != nil {
 			return fmt.Errorf("syncing %s: %w", app, err)
@@ -101,7 +107,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return fmt.Errorf("refreshing alerts: %w", err)
 	}
 
-	g, ctx := errgroup.WithContext(ctx)
+	// Connect.
 	for app, client := range s.clients {
 		g.Go(func() error {
 			err := client.Connect(ctx, s.handleLiveMessage, s.saveReaction)
