@@ -10,15 +10,19 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/alertdispatcher"
+	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/threadwatcher"
 	"github.com/matthewCudby22896/message-sentry/internal/messagesentry/types"
 )
 
 const maxHistory = 14 * 24 * time.Hour
 
 type Service struct {
-	clients  map[types.App]ChatClient
-	db       Database
-	notifier Notifier
+	clients         map[types.App]ChatClient
+	db              Database
+	notifier        Notifier
+	threadwatcher   *threadwatcher.ThreadWatcher
+	alertdispatcher *alertdispatcher.AlertDispatcher
 }
 
 type ChatClient interface {
@@ -37,14 +41,18 @@ type Database interface {
 	InsertThread(ctx context.Context, thread types.Thread) error
 	InsertMessage(ctx context.Context, msg types.Message) error
 	MarkReactedTo(ctx context.Context, app types.App, messageID string) error
-	ListThreads(ctx context.Context) ([]types.Thread, error)
-	ListThreadParticipants(ctx context.Context, thread types.Thread) ([]types.Participant, error)
-	GetLastUserResponseTime(ctx context.Context, thread types.Thread) (time.Time, error)
-	GetFirstMessageNotFromXAfterY(ctx context.Context, thread types.Thread, x string, y time.Time) (types.Message, bool, error)
-	InsertAlert(ctx context.Context, alert types.Alert) error
+
+	// Alert Dispatcher:
+	ListThreadParticipants(ctx context.Context, threadID string) ([]string, error)
 	ListAlerts(ctx context.Context) ([]types.Alert, error)
 	UpdateAlert(ctx context.Context, alert types.Alert) error
-	DeleteAnsweredAlert(ctx context.Context, thread types.Thread, repliedAt time.Time) error
+
+	// Thread Watcher:
+	ListThreads(ctx context.Context) ([]types.Thread, error)
+	GetMostRecentUserThreadMessage(ctx context.Context, threadID, userID string) (types.Message, error)
+	GetFirstMessageNotFromUserAfterT(ctx context.Context, threadID, userID string, t time.Time) (types.Message, error)
+	InsertAlert(ctx context.Context, alert types.Alert) error
+	DeleteAlert(ctx context.Context, threadID string) error
 }
 
 type Notifier interface {
@@ -52,7 +60,13 @@ type Notifier interface {
 }
 
 func NewService(clients map[types.App]ChatClient, db Database, notifier Notifier) *Service {
-	return &Service{clients: clients, db: db, notifier: notifier}
+	return &Service{
+		clients:         clients,
+		db:              db,
+		notifier:        notifier,
+		threadwatcher:   threadwatcher.NewThreadWatcher(db),
+		alertdispatcher: alertdispatcher.NewAlertDispatcher(db, notifier),
+	}
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -83,7 +97,9 @@ func (s *Service) Start(ctx context.Context) error {
 		})
 	}
 
-	g.Go(func() error { return s.pollUnanswered(ctx) })
+	g.Go(func() error { return s.threadwatcher.Start(ctx) })
+
+	g.Go(func() error { return s.alertdispatcher.Start(ctx) })
 
 	return g.Wait()
 }

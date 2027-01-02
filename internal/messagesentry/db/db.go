@@ -139,7 +139,7 @@ func (db *DB) ListThreadParticipants(ctx context.Context, thread types.Thread) (
 // GetLastUserResponseTime returns when the newest message that the user sent or reacted to in a thread
 // was sent. For a reaction, that's when the message was sent, not when they reacted. It returns the
 // zero time if they haven't responded.
-func (db *DB) GetLastUserResponseTime(ctx context.Context, thread types.Thread) (time.Time, error) {
+func (db *DB) GetMostRecentMessage(ctx context.Context, thread types.Thread) (time.Time, error) {
 	var sentAt sql.NullInt64 // NULL if there are no matching messages.
 	err := db.conn.QueryRowContext(ctx, `
 		SELECT MAX(sent_at)

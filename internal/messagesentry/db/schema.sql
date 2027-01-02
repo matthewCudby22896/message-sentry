@@ -22,8 +22,9 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE TABLE IF NOT EXISTS alerts (
     app                             TEXT    NOT NULL,
     thread_id                       TEXT    NOT NULL,
-    oldest_missed_message_timestamp INTEGER NOT NULL,  -- Unix seconds, when the oldest unanswered message was sent
-    notified_at_timestamp           INTEGER,  -- Unix seconds, when the last reminder was sent, NULL if none
+    missed_message_timestamp INTEGER NOT NULL,  -- Unix seconds, when the oldest unanswered message was sent
+    last_reminder_timestamp                 INTEGER,  -- Unix seconds, when the last reminder was sent, NULL if none
+    next_reminder_timestamp                 INTEGER,  -- Unix seconds, when the last reminder was sent, NULL if none
     notified_count                  INTEGER NOT NULL DEFAULT 0,  -- number of reminders sent
     insert_timestamp                INTEGER NOT NULL DEFAULT (unixepoch()),  -- Unix seconds, when the row was saved
     PRIMARY KEY (app, thread_id),

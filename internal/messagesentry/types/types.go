@@ -52,9 +52,10 @@ type Reaction struct {
 
 // Alert marks a thread that is overdue a reply.
 type Alert struct {
-	App                          App
-	ThreadID                     string
-	OldestMissedMessageTimestamp time.Time
-	NotifiedAtTimestamp          time.Time // when the last reminder was sent, zero if none
-	NotifiedCount                int       // number of reminders sent
+	App               App
+	MissedMessageTime time.Time
+	ThreadID          string
+	LastAlertTime     time.Time
+	NextAlertTime     time.Time
+	NotifiedCount     int // number of reminders sent
 }

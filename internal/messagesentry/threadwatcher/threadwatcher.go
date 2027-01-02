@@ -46,7 +46,8 @@ func NewThreadWatcher(db DB, opts ...func(*Cfg)) *ThreadWatcher {
 		opt(cfg)
 	}
 	return &ThreadWatcher{
-		db: db,
+		db:  db,
+		cfg: *cfg,
 	}
 }
 
@@ -126,9 +127,9 @@ func (w *ThreadWatcher) getLastResponseTime(ctx context.Context, threadID string
 
 func (w *ThreadWatcher) insertAlert(ctx context.Context, thread types.Thread, msg types.Message) error {
 	alert := types.Alert{
-		App:                          thread.App,
-		ThreadID:                     thread.ID,
-		OldestMissedMessageTimestamp: msg.SentAt,
+		App:               thread.App,
+		ThreadID:          thread.ID,
+		MissedMessageTime: msg.SentAt,
 	}
 	return w.db.InsertAlert(ctx, alert)
 }
