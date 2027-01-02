@@ -13,7 +13,8 @@ import (
 )
 
 const (
-	defaultPollInterval = 5 * time.Second
+	defaultPollInterval  = 5 * time.Second
+	defaultAlertInterval = 1 * time.Hour
 )
 
 type Cfg struct {
@@ -23,7 +24,8 @@ type Cfg struct {
 
 func defaultCfg() *Cfg {
 	return &Cfg{
-		pollInterval: defaultPollInterval,
+		pollInterval:  defaultPollInterval,
+		alertInterval: defaultAlertInterval,
 	}
 }
 
@@ -81,7 +83,7 @@ func (d *AlertDispatcher) dispatchAlerts(ctx context.Context) error {
 	}
 	now := time.Now()
 	for _, alert := range alerts {
-		if alert.NextAlertTime.After(now) {
+		if alert.NextAlertTime.Before(now) {
 			if err := d.dispatchAlert(ctx, alert); err != nil {
 				return err
 			}
@@ -94,7 +96,7 @@ func (d *AlertDispatcher) dispatchAlerts(ctx context.Context) error {
 func (d *AlertDispatcher) dispatchAlert(ctx context.Context, alert types.Alert) error {
 	names, err := d.db.ListThreadParticipants(ctx, alert.ThreadID)
 	if err != nil {
-		return nil
+		return err
 	}
 
 	text := d.alertText(alert, names)
@@ -103,7 +105,7 @@ func (d *AlertDispatcher) dispatchAlert(ctx context.Context, alert types.Alert) 
 
 	if err = d.notifer.Notify(ctx, text, url, "Open Chat"); err != nil {
 		log.Error().Msgf("sending reminder for thread %s: %s", alert.ThreadID, err)
-		return err
+		return nil
 	}
 
 	now := time.Now()
@@ -116,7 +118,7 @@ func (d *AlertDispatcher) dispatchAlert(ctx context.Context, alert types.Alert) 
 
 func (d *AlertDispatcher) alertText(alert types.Alert, names []string) string {
 	oldest := alert.MissedMessageTime
-	return fmt.Sprintf("No reply to %s on %s\nOldest missed message: %s (%s ago)\nReminder %d", strings.Join(names, ", "), alert.App, oldest.Local().Format("02 Jan 15:04"), time.Since(oldest).Round(time.Minute), alert.NotifiedCount)
+	return fmt.Sprintf("No reply to %s on %s\nOldest missed message: %s (%s ago)\nReminder %d", strings.Join(names, ", "), alert.App, oldest.Local().Format("02 Jan 15:04"), time.Since(oldest).Round(time.Minute), alert.NotifiedCount+1)
 }
 
 func (d *AlertDispatcher) chatURL(app types.App, threadID string) string {

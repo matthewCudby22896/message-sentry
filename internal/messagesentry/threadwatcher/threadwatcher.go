@@ -18,6 +18,7 @@ const (
 type DB interface {
 	ListThreads(ctx context.Context) ([]types.Thread, error)
 	GetMostRecentUserThreadMessage(ctx context.Context, threadID, userID string) (types.Message, error)
+	GetMostRecentUserThreadReactedToMessage(ctx context.Context, threadID, userID string) (types.Message, error)
 	GetFirstMessageNotFromUserAfterT(ctx context.Context, threadID, userID string, t time.Time) (types.Message, error)
 	InsertAlert(ctx context.Context, alert types.Alert) error
 	DeleteAlert(ctx context.Context, threadID string) error
@@ -116,13 +117,15 @@ func (w *ThreadWatcher) getOldestNonUserMessageAfterT(ctx context.Context, threa
 
 func (w *ThreadWatcher) getLastResponseTime(ctx context.Context, threadID string) (time.Time, error) {
 	lastResponse, err := w.db.GetMostRecentUserThreadMessage(ctx, threadID, types.OwnID)
-	if err != nil {
-		if errors.Is(err, types.ErrNotFound) {
-			return time.Time{}, nil
-		}
+	if err != nil && !errors.Is(err, types.ErrNotFound) {
 		return time.Time{}, err
 	}
-	return lastResponse.SentAt, nil
+
+	lastReactedTo, err := w.db.GetMostRecentUserThreadReactedToMessage(ctx, threadID, types.OwnID)
+	if err != nil && !errors.Is(err, types.ErrNotFound) {
+		return time.Time{}, err
+	}
+	return time.Unix(max(lastResponse.SentAt.Unix(), lastReactedTo.SentAt.Unix()), 0), nil
 }
 
 func (w *ThreadWatcher) insertAlert(ctx context.Context, thread types.Thread, msg types.Message) error {
